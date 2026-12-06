@@ -41,6 +41,7 @@ export function buildBear() {
 
   addTail(s, fur, ball(0.19, fur));
 
+  s.species = 'bear';
   s.rest.top = 1.25;
   return s;
 }

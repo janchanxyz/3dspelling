@@ -104,6 +104,7 @@ export function buildRabbit() {
 
   addTail(s, fur, ball(0.23, fur), [0, 0.4, -0.62]);
 
+  s.species = 'rabbit';
   s.rest.top = 2.15;
   return s;
 }

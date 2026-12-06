@@ -3,7 +3,7 @@
 
 import { Stage } from './stage.js';
 import { Particles } from './particles.js';
-import { Pet } from './pets/pet.js';
+import { Pet, MOODS } from './pets/pet.js';
 import { PETS } from './pets/index.js';
 import { Egg } from './egg.js';
 import { api, ApiError } from './api.js';
@@ -17,6 +17,7 @@ const STATS = ['fullness', 'happiness', 'energy'];
 // Points lost per second while playing.
 const DECAY = { fullness: 1 / 15, happiness: 1 / 25, energy: 1 / 20 };
 const LOW = 30;
+const JOYFUL = 70;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -110,6 +111,10 @@ class Game {
     this.treats = 0;
     this.stars = 0;
     this.warned = {};
+    this.boost = 0; // seconds of extra joy after a correct answer
+    // ?mood=joyful|content|hungry|bored|sleepy forces a mood (for previewing).
+    const forced = new URLSearchParams(window.location.search).get('mood');
+    this.forcedMood = MOODS.includes(forced) ? forced : null;
     this.hudTimer = 0;
     this.careEnabled = null;
     this.lastPat = 0;
@@ -315,6 +320,7 @@ class Game {
 
     this.pet = new Pet(PETS[id].build, this.particles, this.stage.world);
     this.pet.place(0, 0, 0.3);
+    this.pet.setMood('joyful');
     this.pet.appear();
     this.ui.say(`${this.character.defaultName} hatched! 🎉`, 2600);
     await sleep(650);
@@ -345,6 +351,8 @@ class Game {
     this.framePet();
     this.refreshHud();
     this.refreshLayout();
+    this.pet.setMood(this.moodFor());
+    this.pet.greet();
     this.startRound(0);
   }
 
@@ -366,6 +374,8 @@ class Game {
     for (const egg of Object.values(this.eggs)) egg.vanish();
     this.pet = new Pet(PETS[save.character].build, this.particles, this.stage.world);
     this.pet.place(0, 0, 0.3);
+    this.pet.setMood(this.moodFor());
+    this.pet.greet();
     this.state = 'playing';
     this.ui.showGame({ name: this.petName, icon: this.character.icon, color: this.character.color });
     this.framePet();
@@ -479,6 +489,7 @@ class Game {
       this.treats++;
       this.stats.happiness = clampStat(this.stats.happiness + 10);
       this.stats.fullness = clampStat(this.stats.fullness + 6);
+      this.boost = 25;
 
       const streak = this.streak();
       this.pet.happy(streak >= 3);
@@ -543,6 +554,7 @@ class Game {
     this.ui.showEnd({ title, stars: this.stars, max, review });
     this.refreshLayout();
     sfx.fanfare();
+    this.pet.setMood('joyful');
     this.pet.celebrate();
     speech.say([{ text: `${title} You earned ${this.stars} stars.`, rate: 0.92 }]);
     this.saveProgress();
@@ -618,15 +630,20 @@ class Game {
     await this.pet.nap();
   }
 
+  /** Which mood the meters call for. */
+  moodFor() {
+    if (this.forcedMood) return this.forcedMood;
+    const { fullness, happiness, energy } = this.stats;
+    const worst = [['hungry', fullness], ['sleepy', energy], ['bored', happiness]].filter(([, v]) => v < LOW).sort((a, b) => a[1] - b[1]);
+    if (worst.length) return worst[0][0];
+    const min = Math.min(fullness, happiness, energy);
+    return min >= JOYFUL || (this.boost > 0 && min >= LOW) ? 'joyful' : 'content';
+  }
+
   tickStats(dt) {
     for (const key of STATS) this.stats[key] = clampStat(this.stats[key] - DECAY[key] * dt);
-    const min = Math.min(...STATS.map((k) => this.stats[k]));
-    const low = min < 25;
-
-    if (this.pet) {
-      this.pet.mood = low ? 'low' : 'normal';
-      if (!this.pet.busy && !this.pet.talking) this.pet.setFace(low ? 'sad' : 'open', low ? 'frown' : 'smile');
-    }
+    this.boost = Math.max(0, this.boost - dt);
+    if (this.pet) this.pet.setMood(this.moodFor());
 
     const prompts = {
       fullness: "I'm hungry! 🍎",

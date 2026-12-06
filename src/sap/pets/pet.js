@@ -1,9 +1,13 @@
 // The Pet class turns a built character into an animated one.
 //
 // Animation works on a `pose`: a flat set of numbers (how high the pet is,
-// how far the arms are raised, and so on). Actions tween those numbers, and
-// a gentle idle layer is added on top every frame. That keeps the idle
-// motion alive even in the middle of an action.
+// how far the arms are raised, and so on). Three layers are added together
+// every frame:
+//
+//   1. the pose, which actions tween (jumping, cheering, eating, ...);
+//   2. the idle layer, a continuous motion that depends on the pet's mood;
+//   3. gestures, short mood-driven movements (a yawn, a tummy rumble, a
+//      waddle) that play while nothing else is going on.
 
 import * as THREE from 'three';
 import { Tweens, ease } from '../tween.js';
@@ -28,6 +32,62 @@ const REST = {
   earL: 0,
   earR: 0,
   tail: 0,
+};
+
+const GESTURE_REST = {
+  rootX: 0,
+  rootY: 0,
+  rootRotY: 0,
+  rootTiltZ: 0,
+  stretch: 0,
+  squash: 0,
+  headX: 0,
+  headY: 0,
+  headZ: 0,
+  armL: 0,
+  armR: 0,
+  armLX: 0,
+  armRX: 0,
+  earL: 0,
+  earR: 0,
+  tail: 0,
+  tap: 0,
+  shake: 0,
+};
+
+export const MOODS = ['joyful', 'content', 'hungry', 'bored', 'sleepy'];
+
+// How each mood moves, breathes and holds itself.
+//   rate: breathing speed, droop: ears (0..1 of full droop), slump: how far
+//   the body sags, sway/bounce: continuous side-to-side and up-and-down
+//   motion, wave: arm movement, tail/tailSpeed: tail wag, lids: how far the
+//   eyelids close (0 open, 1 shut), look: how much it follows the pointer,
+//   belly: 1 = arms held over the tummy.
+const MOOD_IDLE = {
+  joyful: { rate: 1.25, droop: 0, slump: 0, sway: 0.05, bounce: 0.045, wave: 0.3, tail: 0.5, tailSpeed: 8, lids: 0, look: 1, belly: 0 },
+  content: { rate: 1, droop: 0, slump: 0, sway: 0.03, bounce: 0, wave: 0.05, tail: 0.3, tailSpeed: 5.5, lids: 0, look: 1, belly: 0 },
+  hungry: { rate: 0.8, droop: 0.45, slump: 0.04, sway: 0.02, bounce: 0, wave: 0, tail: 0.1, tailSpeed: 2, lids: 0.2, look: 0.5, belly: 1 },
+  bored: { rate: 0.7, droop: 0.35, slump: 0.06, sway: 0.05, bounce: 0, wave: 0, tail: 0.08, tailSpeed: 1.5, lids: 0.45, look: 0.4, belly: 0 },
+  sleepy: { rate: 0.55, droop: 0.5, slump: 0.05, sway: 0.06, bounce: 0, wave: 0, tail: 0.05, tailSpeed: 1.2, lids: 0.65, look: 0.2, belly: 0 },
+};
+const MOOD_KEYS = Object.keys(MOOD_IDLE.content);
+
+// Short gestures that play now and then in each mood, and how often
+// (seconds between two gestures).
+const GESTURES = {
+  joyful: { every: [2.2, 4], list: ['hop', 'sway', 'wiggle', 'hum'] },
+  content: { every: [4, 8], list: ['lookAround', 'stretch'] },
+  hungry: { every: [3, 5.5], list: ['rumble', 'lookAtBelly', 'sniff'] },
+  bored: { every: [3.5, 6.5], list: ['yawn', 'sigh', 'tapFoot'] },
+  sleepy: { every: [3, 5], list: ['nodOff', 'doze', 'yawn'] },
+};
+
+// Habits that only one species has.
+const SPECIES_GESTURES = {
+  bear: { joyful: ['bellyPat'], content: ['bellyPat'], hungry: ['bellyPat'], bored: ['headScratch'] },
+  cat: { joyful: ['tailSwish'], content: ['tailSwish', 'lickPaw'], bored: ['lickPaw', 'tailSwish'] },
+  penguin: { joyful: ['flap', 'waddle'], content: ['waddle'] },
+  rabbit: { joyful: ['noseTwitch'], content: ['noseTwitch', 'earFlop'], hungry: ['noseTwitch'], bored: ['thump'], sleepy: ['earFlop'] },
 };
 
 const clamp = THREE.MathUtils.clamp;
@@ -61,23 +121,32 @@ export class Pet {
    * @param {THREE.Object3D} parent  group to add the pet to
    */
   constructor(build, particles, parent) {
-    Object.assign(this, build());
+    const parts = build();
+    this.species = parts.species || (build.name || '').replace(/^build/, '').toLowerCase();
+    Object.assign(this, parts);
     this.particles = particles;
     this.parent = parent;
     this.tw = new Tweens();
     this.pose = { ...REST };
-    this.idle = { stretch: 0, squash: 0, headX: 0, headY: 0, headZ: 0, armL: 0, armR: 0, earL: 0, earR: 0, tail: 0 };
+    this.gesture = { ...GESTURE_REST };
+    this.idle = { stretch: 0, squash: 0, headX: 0, headY: 0, headZ: 0, armL: 0, armR: 0, armLX: 0, armRX: 0, earL: 0, earR: 0, tail: 0, tilt: 0, rootY: 0, tap: 0 };
 
     this.eyeMode = 'open';
     this.mouthMode = 'smile';
-    this.mood = 'normal'; // 'normal' | 'low' (hungry, bored or tired)
+    this.mood = 'content'; // one of MOODS
+    this.moodBlend = { ...MOOD_IDLE.content };
     this.talking = false;
-    this.busy = false;
+    this.busy = false; // a full action (jump, eat, ...) is playing
+    this.minor = false; // a short mood gesture is playing
+    this.gestureTimer = 2 + Math.random() * 2;
+    this.lids = 0;
 
     this.time = Math.random() * 10;
     this.blink = { timer: 1 + Math.random() * 3, t: 0 };
     this.twitch = { timer: 2 + Math.random() * 4, t: 0, side: -1 };
+    this.look = { x: 0, y: 0, targetX: 0, targetY: 0 };
     this.home = new THREE.Vector3();
+    this.footBaseY = this.footR ? this.footR.position.y : 0;
 
     parent.add(this.root);
   }
@@ -93,12 +162,39 @@ export class Pet {
     this.mouthMode = mouth;
   }
 
+  /** Changes the mood; the idle motion blends over to the new one. */
+  setMood(mood) {
+    if (!MOOD_IDLE[mood] || mood === this.mood) return;
+    this.mood = mood;
+    if (this.minor) {
+      // A gesture for the old mood is playing: drop it.
+      this.minor = false;
+      this.tw.cancelAll();
+      this.releaseGesture();
+    }
+    this.gestureTimer = 1.2 + Math.random() * 1.5;
+  }
+
+  /** Makes the pet look towards a point on screen (-1..1 on both axes). */
+  lookAt(x, y) {
+    this.look.targetX = clamp(x, -1, 1);
+    this.look.targetY = clamp(y, -1, 1);
+  }
+
   // ---- low level helpers -------------------------------------------------
 
   to(field, value, duration, easing) {
     const from = this.pose[field];
     return this.tw.run(duration, (k) => {
       this.pose[field] = from + (value - from) * k;
+    }, easing);
+  }
+
+  /** Tweens one gesture value. */
+  g(field, value, duration, easing) {
+    const from = this.gesture[field];
+    return this.tw.run(duration, (k) => {
+      this.gesture[field] = from + (value - from) * k;
     }, easing);
   }
 
@@ -111,13 +207,25 @@ export class Pet {
     return Promise.all(jobs);
   }
 
+  /** Fades any gesture out. */
+  releaseGesture(duration = 0.15) {
+    const jobs = [];
+    for (const key of Object.keys(GESTURE_REST)) {
+      if (Math.abs(this.gesture[key] - GESTURE_REST[key]) > 1e-4) jobs.push(this.g(key, GESTURE_REST[key], duration));
+    }
+    return Promise.all(jobs);
+  }
+
   begin() {
     this.busy = true;
+    this.minor = false;
     this.tw.cancelAll();
+    this.releaseGesture();
   }
 
   end() {
     this.busy = false;
+    this.gestureTimer = 1.5 + Math.random() * 2;
   }
 
   async settle(duration = 0.14) {
@@ -193,6 +301,23 @@ export class Pet {
     await this.tw.run(0.45, (k) => this.root.scale.setScalar(Math.max(0.001, k)), ease.outBack);
     this.end();
     await this.happy(false);
+  }
+
+  /** Waves hello. */
+  async greet() {
+    this.begin();
+    await this.settle(0.12);
+    this.setFace('happy', 'open');
+    // The arm waves out to the side, where the big head does not hide it.
+    await Promise.all([this.to('armR', 1.8, 0.14, ease.outBack), this.to('armL', 0.5, 0.14)]);
+    for (let i = 0; i < 3; i++) {
+      await this.to('armR', 1.3, 0.13, ease.inOutSine);
+      await this.to('armR', 1.8, 0.13, ease.inOutSine);
+    }
+    await Promise.all([this.to('armR', 0, 0.3), this.to('armL', 0, 0.3)]);
+    this.setFace('open', 'smile');
+    await this.relax(0.2);
+    this.end();
   }
 
   /** Cheer for a correct answer: jump, arms up, spin, hearts. */
@@ -275,6 +400,7 @@ export class Pet {
     }
     this.root.remove(apple);
     this.setFace('happy', 'smile');
+    this.burst('heart', 3, { speed: 1.8, sideways: 0.9, size: 0.34, life: 1, spread: 0.3 });
     await Promise.all([this.jump(0.5, 0.34), this.to('armL', 0, 0.2), this.to('armR', 0, 0.2), this.to('headX', 0, 0.2)]);
     this.setFace('open', 'smile');
     this.end();
@@ -393,33 +519,259 @@ export class Pet {
     this.end();
   }
 
+  // ---- mood gestures -----------------------------------------------------
+  // Small movements that play while the pet is idle. They are cancelled the
+  // moment a real action starts.
+
+  gestureList() {
+    const base = GESTURES[this.mood] || GESTURES.content;
+    const extra = (SPECIES_GESTURES[this.species] || {})[this.mood] || [];
+    return extra.concat(base.list);
+  }
+
+  /** Plays one gesture by name, for example `pet.startGesture('yawn')`. */
+  async startGesture(name) {
+    if (this.busy || this.minor || typeof this[`gesture_${name}`] !== 'function') return;
+    this.minor = true;
+    try {
+      await this[`gesture_${name}`].call(this);
+      await this.releaseGesture(0.25);
+    } finally {
+      if (this.minor) {
+        this.minor = false;
+        const [min, max] = (GESTURES[this.mood] || GESTURES.content).every;
+        this.gestureTimer = min + Math.random() * (max - min);
+      }
+    }
+  }
+
+  // joyful
+  async gesture_hop() {
+    this.setFace('happy', 'open');
+    for (let i = 0; i < 2; i++) {
+      await Promise.all([this.g('rootY', 0.3, 0.16, ease.outQuad), this.g('armL', 0.8, 0.16), this.g('armR', 0.8, 0.16), this.g('stretch', 0.06, 0.16)]);
+      await Promise.all([this.g('rootY', 0, 0.18, ease.inQuad), this.g('armL', 0, 0.18), this.g('armR', 0, 0.18), this.g('stretch', 0, 0.18)]);
+    }
+  }
+
+  async gesture_sway() {
+    this.setFace('happy', 'open');
+    await Promise.all([this.g('rootTiltZ', 0.09, 0.22, ease.inOutSine), this.g('armL', 0.8, 0.22), this.g('armR', 0.8, 0.22)]);
+    await this.g('rootTiltZ', -0.09, 0.44, ease.inOutSine);
+    await this.g('rootTiltZ', 0.09, 0.44, ease.inOutSine);
+    await this.g('rootTiltZ', 0, 0.22, ease.inOutSine);
+  }
+
+  async gesture_wiggle() {
+    this.setFace('happy', 'smile');
+    for (let i = 0; i < 4; i++) {
+      await Promise.all([this.g('rootRotY', 0.2, 0.11, ease.inOutSine), this.g('tail', 0.6, 0.11)]);
+      await Promise.all([this.g('rootRotY', -0.2, 0.11, ease.inOutSine), this.g('tail', -0.6, 0.11)]);
+    }
+  }
+
+  async gesture_hum() {
+    this.setFace('happy', 'oh');
+    for (let i = 0; i < 3; i++) {
+      this.burst('note', 1, { speed: 1.3, sideways: 0.5, size: 0.4, life: 1.3, spread: 0.1, jitter: 0.2 }, [0.8, 0.3, 0.5]);
+      await this.g('headZ', i % 2 ? -0.13 : 0.13, 0.3, ease.inOutSine);
+    }
+  }
+
+  // content
+  async gesture_lookAround() {
+    await this.g('headY', 0.45, 0.35, ease.inOutSine);
+    await this.tw.wait(0.5);
+    await this.g('headY', -0.45, 0.6, ease.inOutSine);
+    await this.tw.wait(0.5);
+  }
+
+  async gesture_stretch() {
+    this.setFace('closed', 'smile');
+    await Promise.all([this.g('armL', 1.5, 0.35, ease.outBack), this.g('armR', 1.5, 0.35, ease.outBack), this.g('stretch', 0.07, 0.35), this.g('headX', -0.12, 0.35)]);
+    await this.tw.wait(0.5);
+  }
+
+  // hungry
+  async gesture_rumble() {
+    this.setFace('sad', 'oh');
+    await this.g('shake', 0.03, 0.1);
+    await this.tw.wait(0.55);
+  }
+
+  async gesture_lookAtBelly() {
+    this.setFace('sad', 'oh');
+    await this.g('headX', 0.42, 0.3, ease.inOutSine);
+    await this.tw.wait(0.8);
+  }
+
+  async gesture_sniff() {
+    for (let i = 0; i < 3; i++) {
+      await this.g('headX', 0.08, 0.08);
+      await this.g('headX', -0.03, 0.08);
+    }
+  }
+
+  // bored and sleepy
+  async gesture_yawn() {
+    this.setFace('closed', 'open');
+    await Promise.all([this.g('headX', -0.28, 0.35, ease.inOutSine), this.g('armL', 1.1, 0.35), this.g('armR', 1.1, 0.35), this.g('stretch', 0.05, 0.35)]);
+    await this.tw.wait(0.6);
+    this.burst('tear', 1, { speed: 0.9, sideways: 0.3, size: 0.18, life: 0.7, spread: 0.02 }, [0.5, -0.25, 0.9]);
+    await Promise.all([this.g('headX', 0, 0.3), this.g('armL', 0, 0.3), this.g('armR', 0, 0.3), this.g('stretch', 0, 0.3)]);
+  }
+
+  async gesture_sigh() {
+    this.setFace('closed', 'oh');
+    await Promise.all([this.g('stretch', -0.05, 0.4), this.g('headX', 0.18, 0.4)]);
+    this.burst('dust', 1, { speed: 0.5, sideways: 0.5, size: 0.35, life: 0.9, spread: 0.05, jitter: 0 }, [0, -0.4, 1.0]);
+    await this.tw.wait(0.4);
+  }
+
+  async gesture_tapFoot() {
+    for (let i = 0; i < 5; i++) {
+      await this.g('tap', 0.09, 0.09, ease.outQuad);
+      await this.g('tap', 0, 0.09, ease.inQuad);
+    }
+  }
+
+  async gesture_nodOff() {
+    this.setFace('closed', 'smile');
+    await this.g('headX', 0.4, 1.2, ease.inOutSine);
+    this.burst('zzz', 1, { speed: 0.8, sideways: 0.2, size: 0.42, life: 1.4, spread: 0.05, jitter: 0 }, [0.7, 0.4, 0.5]);
+    await this.tw.wait(0.7);
+    // Wake with a start.
+    this.setFace('open', 'oh');
+    await this.g('headX', -0.06, 0.12, ease.outQuad);
+    await this.tw.wait(0.45);
+  }
+
+  async gesture_doze() {
+    this.setFace('closed', 'smile');
+    await this.g('headX', 0.3, 0.6, ease.inOutSine);
+    for (let i = 0; i < 2; i++) {
+      this.burst('zzz', 1, { speed: 0.8, sideways: 0.2, size: 0.45, life: 1.5, spread: 0.05, jitter: 0 }, [0.7, 0.45, 0.5]);
+      await this.tw.wait(0.8);
+    }
+  }
+
+  // species habits
+  async gesture_bellyPat() {
+    this.setFace('happy', 'smile');
+    await Promise.all([this.g('armLX', 0.95, 0.25), this.g('armRX', 0.95, 0.25), this.g('armL', -0.3, 0.25), this.g('armR', -0.3, 0.25), this.g('headX', 0.15, 0.25)]);
+    for (let i = 0; i < 4; i++) {
+      await Promise.all([this.g('armLX', 0.6, 0.1), this.g('armRX', 0.6, 0.1)]);
+      await Promise.all([this.g('armLX', 0.95, 0.1), this.g('armRX', 0.95, 0.1)]);
+    }
+  }
+
+  async gesture_headScratch() {
+    this.setFace('closed', 'smile');
+    // The arm reaches out beside the big head, which tilts towards it.
+    await Promise.all([this.g('armR', 1.45, 0.3, ease.outBack), this.g('headZ', -0.16, 0.3)]);
+    for (let i = 0; i < 4; i++) {
+      await this.g('armR', 1.2, 0.1);
+      await this.g('armR', 1.45, 0.1);
+    }
+  }
+
+  async gesture_lickPaw() {
+    this.setFace('closed', 'smile');
+    // The paw comes up to the chin and the head turns down towards it.
+    await Promise.all([this.g('armRX', 2.0, 0.3, ease.outBack), this.g('armR', -0.3, 0.3), this.g('headX', 0.25, 0.3), this.g('headY', 0.35, 0.3)]);
+    for (let i = 0; i < 3; i++) {
+      await this.g('headX', 0.38, 0.14);
+      await this.g('headX', 0.25, 0.14);
+    }
+  }
+
+  async gesture_tailSwish() {
+    await this.g('tail', -0.8, 0.45, ease.inOutSine);
+    await this.g('tail', 0.8, 0.6, ease.inOutSine);
+    await this.g('tail', -0.5, 0.5, ease.inOutSine);
+  }
+
+  async gesture_waddle() {
+    this.setFace('happy', 'open');
+    for (let i = 0; i < 3; i++) {
+      await Promise.all([this.g('rootTiltZ', 0.12, 0.2, ease.inOutSine), this.g('armL', 0.6, 0.2), this.g('armR', -0.1, 0.2), this.g('rootY', 0.05, 0.1)]);
+      await Promise.all([this.g('rootTiltZ', -0.12, 0.2, ease.inOutSine), this.g('armL', -0.1, 0.2), this.g('armR', 0.6, 0.2), this.g('rootY', 0, 0.1)]);
+    }
+  }
+
+  async gesture_flap() {
+    this.setFace('happy', 'open');
+    for (let i = 0; i < 4; i++) {
+      await Promise.all([this.g('armL', 1.1, 0.11), this.g('armR', 1.1, 0.11), this.g('rootY', 0.06, 0.11)]);
+      await Promise.all([this.g('armL', 0.2, 0.11), this.g('armR', 0.2, 0.11), this.g('rootY', 0, 0.11)]);
+    }
+  }
+
+  async gesture_noseTwitch() {
+    for (let i = 0; i < 5; i++) {
+      await Promise.all([this.g('headX', 0.06, 0.06), this.g('earL', 0.06, 0.06), this.g('earR', 0.06, 0.06)]);
+      await Promise.all([this.g('headX', -0.02, 0.06), this.g('earL', 0, 0.06), this.g('earR', 0, 0.06)]);
+    }
+  }
+
+  async gesture_earFlop() {
+    await this.g('earL', 1.2, 0.25, ease.inOutSine);
+    await this.tw.wait(0.3);
+    await this.g('earL', 0, 0.35, ease.outBack);
+  }
+
+  async gesture_thump() {
+    for (let i = 0; i < 2; i++) {
+      await this.g('tap', 0.17, 0.1, ease.outQuad);
+      await this.g('tap', 0, 0.14, ease.inQuad);
+      await this.tw.wait(0.15);
+    }
+  }
+
   // ---- per-frame ---------------------------------------------------------
 
   updateIdle(dt) {
     this.time += dt;
     const t = this.time;
     const o = this.idle;
-    const low = this.mood === 'low';
-    const rate = low ? 0.6 : 1;
 
-    const breath = Math.sin(t * 2.4 * rate);
-    o.stretch = breath * 0.012;
-    o.squash = -breath * 0.006;
-    o.headY = Math.sin(t * 0.55) * 0.1 + Math.sin(t * 0.21 + 1) * 0.08;
-    o.headZ = Math.sin(t * 0.9) * 0.03 + (low ? 0.07 : 0);
-    o.headX = Math.sin(t * 1.3) * 0.02 + (low ? 0.2 : 0);
-    o.armL = Math.sin(t * 2.4 * rate + 0.6) * 0.05 + breath * 0.03;
-    o.armR = o.armL;
-    o.tail = Math.sin(t * (low ? 2 : 5.5)) * (low ? 0.12 : 0.3);
+    // Blend the current mood's settings in and out.
+    const target = MOOD_IDLE[this.mood] || MOOD_IDLE.content;
+    const m = this.moodBlend;
+    const k = 1 - Math.exp(-dt * 3);
+    for (const key of MOOD_KEYS) m[key] += (target[key] - m[key]) * k;
 
-    const droop = low ? this.rest.droop * 0.6 : 0;
-    o.earL = droop;
-    o.earR = droop;
+    // Follow the pointer with the head.
+    const look = this.look;
+    const lk = 1 - Math.exp(-dt * 5);
+    look.x += (look.targetX - look.x) * lk;
+    look.y += (look.targetY - look.y) * lk;
+
+    const breath = Math.sin(t * 2.4 * m.rate);
+    o.stretch = breath * 0.012 - m.slump;
+    o.squash = -breath * 0.006 + m.slump * 0.5;
+    o.headY = (Math.sin(t * 0.55) * 0.1 + Math.sin(t * 0.21 + 1) * 0.08) * m.look + look.x * 0.35 * m.look;
+    o.headZ = Math.sin(t * 0.9) * 0.03;
+    o.headX = Math.sin(t * 1.3) * 0.02 + m.slump * 2.2 - look.y * 0.18 * m.look;
+    o.tilt = Math.sin(t * (this.mood === 'joyful' ? 2.6 : 1.1)) * m.sway;
+    o.rootY = Math.abs(Math.sin(t * 5.2)) * m.bounce;
+
+    if (this.mood === 'joyful') o.armL = o.armR = 0.55 + Math.sin(t * 5.2) * m.wave;
+    else o.armL = o.armR = Math.sin(t * 2.4 * m.rate + 0.6) * 0.05 + breath * 0.03;
+    // Holding the tummy.
+    o.armL -= 0.3 * m.belly;
+    o.armR -= 0.3 * m.belly;
+    o.armLX = o.armRX = 0.55 * m.belly;
+
+    o.tail = Math.sin(t * m.tailSpeed) * m.tail;
+    o.earL = o.earR = m.droop * this.rest.droop;
+    o.tap = 0;
+    this.lids = m.lids;
 
     // An ear flicks now and then.
     this.twitch.timer -= dt;
     if (this.twitch.timer <= 0) {
-      this.twitch.timer = 2.5 + Math.random() * 5;
+      this.twitch.timer = (this.mood === 'joyful' ? 1.2 : 2.5) + Math.random() * 5;
       this.twitch.t = 0.28;
       this.twitch.side = Math.random() < 0.5 ? -1 : 1;
     }
@@ -448,47 +800,89 @@ export class Pet {
   applyPose() {
     const p = this.pose;
     const o = this.idle;
+    const g = this.gesture;
     const r = this.rest;
 
     // The whole pet (feet included) lifts off the ground when it jumps.
-    this.root.position.set(this.home.x + p.rootX, this.home.y + p.rootY, this.home.z + p.rootZ);
-    this.root.rotation.set(0, p.rootRotY, p.rootTiltZ);
-    this.bodyPivot.scale.set(p.squash + o.squash, p.stretch + o.stretch, p.squash + o.squash);
+    this.root.position.set(
+      this.home.x + p.rootX + g.rootX + Math.sin(this.time * 46) * g.shake,
+      this.home.y + p.rootY + g.rootY + o.rootY,
+      this.home.z + p.rootZ,
+    );
+    this.root.rotation.set(0, p.rootRotY + g.rootRotY, p.rootTiltZ + g.rootTiltZ + o.tilt);
 
-    this.headPivot.rotation.set(p.headX + o.headX, p.headY + o.headY, p.headZ + o.headZ);
-    this.armL.rotation.set(-p.armLX, 0, -(r.armTilt + p.armL + o.armL));
-    this.armR.rotation.set(-p.armRX, 0, r.armTilt + p.armR + o.armR);
+    const squash = p.squash + o.squash + g.squash;
+    const stretch = p.stretch + o.stretch + g.stretch;
+    this.bodyPivot.scale.set(squash, stretch, squash);
 
-    if (this.earL) this.earL.rotation.z = r.earL + p.earL + o.earL;
-    if (this.earR) this.earR.rotation.z = r.earR - p.earR - o.earR;
-    if (this.tail) this.tail.rotation.y = p.tail + o.tail;
+    this.headPivot.rotation.set(p.headX + o.headX + g.headX, p.headY + o.headY + g.headY, p.headZ + o.headZ + g.headZ);
+    this.armL.rotation.set(-(p.armLX + o.armLX + g.armLX), 0, -(r.armTilt + p.armL + o.armL + g.armL));
+    this.armR.rotation.set(-(p.armRX + o.armRX + g.armRX), 0, r.armTilt + p.armR + o.armR + g.armR);
 
-    // Blink squashes the open eye to a line for a moment.
+    if (this.earL) this.earL.rotation.z = r.earL + p.earL + o.earL + g.earL;
+    if (this.earR) this.earR.rotation.z = r.earR - p.earR - o.earR - g.earR;
+    if (this.tail) this.tail.rotation.y = p.tail + o.tail + g.tail;
+
+    // A tapping or thumping foot.
+    if (this.footR) {
+      const tap = o.tap + g.tap;
+      this.footR.position.y = this.footBaseY + tap;
+      this.footR.rotation.x = -tap * 2.5;
+    }
+
+    // Blink and droopy eyelids squash the open eye to a line.
     const blink = this.blink.t > 0 ? Math.sin((1 - this.blink.t / 0.16) * Math.PI) : 0;
-    const open = clamp(1 - blink * 0.92, 0.08, 1);
+    const open = clamp((1 - blink * 0.92) * (1 - this.lids * 0.55), 0.08, 1);
     for (const eye of this.eyes) eye.open.scale.y = open;
   }
 
+  /** The face the pet wears when nothing else is going on. */
+  moodFace() {
+    switch (this.mood) {
+      case 'joyful':
+        // Happy eyes most of the time, with a look around in between.
+        return Math.floor(this.time / 2.6) % 2 ? { eyes: 'open', mouth: 'open' } : { eyes: 'happy', mouth: 'open' };
+      case 'hungry':
+        return { eyes: 'sad', mouth: 'frown' };
+      case 'bored':
+        return { eyes: 'open', mouth: 'frown' };
+      default:
+        return { eyes: 'open', mouth: 'smile' };
+    }
+  }
+
   applyFace() {
+    const idle = !this.busy && !this.minor;
+    const base = idle ? this.moodFace() : { eyes: this.eyeMode, mouth: this.mouthMode };
+    const eyes = base.eyes;
+    // While "talking", alternate between a small o and a smile.
+    const mouth = this.talking && eyes === 'open' ? (Math.floor(this.time * 7) % 2 ? 'oh' : 'smile') : base.mouth;
+
     for (const eye of this.eyes) {
-      eye.open.visible = this.eyeMode === 'open' || this.eyeMode === 'sad';
-      eye.happy.visible = this.eyeMode === 'happy';
-      eye.closed.visible = this.eyeMode === 'closed';
-      eye.brow.visible = this.eyeMode === 'sad';
+      eye.open.visible = eyes === 'open' || eyes === 'sad';
+      eye.happy.visible = eyes === 'happy';
+      eye.closed.visible = eyes === 'closed';
+      eye.brow.visible = eyes === 'sad';
     }
     if (!this.mouth) return;
-    // While "talking", alternate between a small o and a smile.
-    const talking = this.talking && this.eyeMode === 'open';
-    const mode = talking ? (Math.floor(this.time * 7) % 2 ? 'oh' : 'smile') : this.mouthMode;
-    this.mouth.smile.visible = mode === 'smile';
-    this.mouth.frown.visible = mode === 'frown';
-    this.mouth.open.visible = mode === 'open';
-    this.mouth.oh.visible = mode === 'oh';
+    this.mouth.smile.visible = mouth === 'smile';
+    this.mouth.frown.visible = mouth === 'frown';
+    this.mouth.open.visible = mouth === 'open';
+    this.mouth.oh.visible = mouth === 'oh';
   }
 
   update(dt) {
     this.tw.update(dt);
     this.updateIdle(dt);
+
+    if (!this.busy && !this.minor && !this.talking) {
+      this.gestureTimer -= dt;
+      if (this.gestureTimer <= 0) {
+        const list = this.gestureList();
+        this.startGesture(list[Math.floor(Math.random() * list.length)]).catch((err) => console.error(err));
+      }
+    }
+
     this.applyPose();
     this.applyFace();
   }

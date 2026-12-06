@@ -107,6 +107,29 @@ function crumb(ctx) {
   ctx.stroke();
 }
 
+function note(ctx) {
+  ctx.translate(SIZE / 2, SIZE / 2);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const draw = () => {
+    ctx.beginPath();
+    ctx.ellipse(-14, 28, 21, 16, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(4, 24);
+    ctx.lineTo(4, -40);
+    ctx.quadraticCurveTo(30, -32, 30, -4);
+    ctx.lineWidth = 10;
+    ctx.stroke();
+  };
+  ctx.strokeStyle = '#ffffff';
+  ctx.fillStyle = '#ffffff';
+  draw();
+  ctx.strokeStyle = '#8b5cf6';
+  ctx.fillStyle = '#8b5cf6';
+  draw();
+}
+
 function dust(ctx) {
   const g = ctx.createRadialGradient(SIZE / 2, SIZE / 2, 4, SIZE / 2, SIZE / 2, 54);
   g.addColorStop(0, 'rgba(255,255,255,0.95)');
@@ -123,6 +146,7 @@ function makeTextures() {
     star: canvasTexture(star),
     tear: canvasTexture(tear),
     zzz: canvasTexture(zzz),
+    note: canvasTexture(note),
     sparkle: canvasTexture(sparkle),
     crumb: canvasTexture(crumb),
     dust: canvasTexture(dust),
@@ -139,7 +163,7 @@ function makeTextures() {
 }
 
 const POOL_SIZE = 160;
-const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4 };
+const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, note: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4 };
 
 export class Particles {
   constructor(parent) {

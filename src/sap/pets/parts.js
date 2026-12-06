@@ -175,10 +175,11 @@ export function buildBase({ fur, belly, bodyR = 0.7, bodyScale = [1, 1.03, 0.92]
 
   const footCfg = { r: 0.25, scale: [1, 0.62, 1.35], x: 0.32, y: 0.13, z: 0.2, ...feet };
   const footMat = footCfg.mat || fur;
-  [-1, 1].forEach((side) => {
+  const footMeshes = [-1, 1].map((side) => {
     const foot = ball(footCfg.r, footMat, footCfg.scale, { receive: true });
     foot.position.set(side * footCfg.x, footCfg.y, footCfg.z);
     root.add(foot);
+    return foot;
   });
 
   const headPivot = new THREE.Group();
@@ -224,6 +225,8 @@ export function buildBase({ fur, belly, bodyR = 0.7, bodyScale = [1, 1.03, 0.92]
     surf,
     armL: armPivots[0],
     armR: armPivots[1],
+    footL: footMeshes[0],
+    footR: footMeshes[1],
     earL: null,
     earR: null,
     tail: null,

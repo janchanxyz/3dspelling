@@ -73,6 +73,7 @@ export function buildPenguin() {
   addTail(s, coat, ball(0.17, coat, [1, 0.7, 1.3]), [0, 0.28, -0.64]);
 
   s.rest.droop = 0;
+  s.species = 'penguin';
   s.rest.top = 1.1;
   return s;
 }

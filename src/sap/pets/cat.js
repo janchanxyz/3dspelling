@@ -73,6 +73,7 @@ export function buildCat() {
   tailShape.add(tip);
   addTail(s, fur, tailShape, base);
 
+  s.species = 'cat';
   s.rest.top = 1.35;
   return s;
 }
