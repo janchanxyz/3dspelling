@@ -493,6 +493,42 @@ button {
   background: #b9c3ee;
 }
 
+
+.prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.round-pic {
+  flex: none;
+  width: 120px;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #ffe0f0, #d9ecff);
+  border: 3px solid #fff;
+  box-shadow: 0 6px 16px rgba(45, 58, 92, 0.14);
+}
+
+.round-pic[hidden] {
+  display: none !important;
+}
+
+.round-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.prompt-row .word {
+  flex: 1;
+  min-width: 0;
+}
+
 .word {
   --n: 6;
   --gap: clamp(4px, 0.8vw, 8px);
@@ -950,6 +986,17 @@ body.compact .dot {
   height: 8px;
 }
 
+
+body.compact .prompt-row {
+  gap: 8px;
+}
+
+body.compact .round-pic {
+  width: 84px;
+  border-radius: 12px;
+  border-width: 2px;
+}
+
 body.compact .tile {
   max-width: 46px;
 }
@@ -1159,6 +1206,10 @@ body.compact.landscape .sentence {
   line-height: 1.3;
 }
 
+body.compact.landscape .round-pic {
+  width: 72px;
+}
+
 body.compact.landscape .tile {
   max-width: 42px;
 }
@@ -1178,6 +1229,10 @@ body.compact.landscape .tile {
     gap: 6px;
     width: min(400px, 46vw);
     padding: 12px 14px;
+  }
+
+  .round-pic {
+    width: 72px;
   }
 
   .tile {
@@ -1205,4 +1260,108 @@ body.compact.landscape .tile {
   .tile.blank.selected input {
     animation: none;
   }
+}
+
+
+/* ---- share results (ported from p5english) ----------------------------- */
+
+.end-correct {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 900;
+  color: #f59e0b;
+}
+
+.end-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.end-cell {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #ffe0f0, #d9ecff);
+  border: 3px solid transparent;
+  box-shadow: 0 4px 12px rgba(45, 58, 92, 0.12);
+}
+
+.end-cell img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.end-ph {
+  font-size: 1.35rem;
+  line-height: 1;
+  z-index: 1;
+}
+
+.end-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 900;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  border: 2px solid rgba(255, 255, 255, 0.9);
+}
+
+.end-cell.ok {
+  border-color: #22c55e;
+  background: linear-gradient(135deg, #bbf7d0, #86efac);
+}
+
+.end-cell.ok .end-badge {
+  background: #16a34a;
+}
+
+.end-cell.bad {
+  border-color: #f87171;
+  background: linear-gradient(135deg, #fecaca, #fca5a5);
+}
+
+.end-cell.bad .end-badge {
+  background: #dc2626;
+}
+
+.share-box {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.share-preview {
+  width: 100%;
+  border-radius: 16px;
+  margin: 8px 0;
+  border: 2px solid #fff;
+  box-shadow: 0 8px 24px rgba(45, 58, 92, 0.15);
+}
+
+.share-status {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
 }

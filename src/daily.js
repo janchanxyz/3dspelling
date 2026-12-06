@@ -218,4 +218,58 @@ export function saveDailyDone(dateStr, payload) {
   }
 }
 
+
+export function buildSharePayload(dateStr, results, score) {
+  return {
+    d: dateStr,
+    p: results.map((x) => (x ? 1 : 0)),
+    sc: score,
+  };
+}
+
+export function encodeSharePayload(payload) {
+  const json = JSON.stringify({ d: payload.d, p: payload.p, sc: payload.sc });
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodeSharePayload(s) {
+  try {
+    if (!s || typeof s !== 'string') return null;
+    let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const obj = JSON.parse(new TextDecoder().decode(bytes));
+    if (!obj || !isValidDateStr(obj.d) || !Array.isArray(obj.p)) return null;
+    return {
+      d: obj.d,
+      p: obj.p.map((x) => (x ? 1 : 0)).slice(0, DAILY_ROUNDS),
+      sc: Number(obj.sc) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function emojiGrid(pattern) {
+  return (pattern || []).map((x) => (x ? '🟩' : '🟥')).join('');
+}
+
+export function shareUrl(encoded) {
+  return `${SHARE_SITE}/?s=${encoded}`;
+}
+
+export function formatShareText(payload, siteUrl) {
+  const correct = (payload.p || []).filter(Boolean).length;
+  const total = (payload.p || []).length || DAILY_ROUNDS;
+  const sc = Number(payload.sc) || 0;
+  let out = `✏️ 3D Spell-a-Pet ${payload.d}\n${correct}/${total} · ${sc} correct\n${emojiGrid(payload.p)}`;
+  if (siteUrl) out += `\n${siteUrl}`;
+  return out;
+}
+
 void WORDS;

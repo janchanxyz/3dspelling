@@ -51,6 +51,8 @@ export class UI {
       roundTotal: $('#roundTotal'),
       dots: $('#dots'),
       word: $('#word'),
+      roundPic: $('#roundPic'),
+      roundPicImg: $('#roundPicImg'),
       sentence: $('#sentence'),
       btnWord: $('#btnWord'),
       btnSentence: $('#btnSentence'),
@@ -70,6 +72,13 @@ export class UI {
       reviewList: $('#reviewList'),
       btnAgain: $('#btnAgain'),
       btnNewPet: $('#btnNewPet'),
+      endCorrect: $('#endCorrect'),
+      endGrid: $('#endGrid'),
+      shareBox: $('#shareBox'),
+      btnShare: $('#btnShare'),
+      btnWhatsApp: $('#btnWhatsApp'),
+      btnCopyShare: $('#btnCopyShare'),
+      shareStatus: $('#shareStatus'),
     };
     this.inputs = [];
     this.bubbleTimer = 0;
@@ -117,6 +126,9 @@ export class UI {
 
     el.btnAgain.addEventListener('click', () => h.onAgain());
     el.btnNewPet.addEventListener('click', () => h.onNewPet());
+    el.btnShare.addEventListener('click', () => h.onShare && h.onShare());
+    el.btnWhatsApp.addEventListener('click', () => h.onWhatsApp && h.onWhatsApp());
+    el.btnCopyShare.addEventListener('click', () => h.onCopyShare && h.onCopyShare());
 
     el.word.addEventListener('input', (e) => this.onInput(e));
     el.word.addEventListener('keydown', (e) => this.onKeydown(e));
@@ -381,6 +393,8 @@ export class UI {
       el.word.append(tile);
     });
 
+    this.setRoundImage(round && round.imageUrl);
+
     this.sentenceBlank = round.sentenceBlank;
     this.renderSentence();
     el.hint.textContent = `Hint: ${round.hint}`;
@@ -389,6 +403,35 @@ export class UI {
     this.setPhase('input');
     this.userMoved = false;
     this.selectBlank(0);
+  }
+
+  /**
+   * Mid-size question image (p5english Unsplash regular, w=1080) to the left
+   * of the word tiles. Hidden when the word has no image or the load fails.
+   */
+  setRoundImage(url) {
+    const { el } = this;
+    const pic = el.roundPic;
+    const img = el.roundPicImg;
+    if (!pic || !img) return;
+    img.onload = null;
+    img.onerror = null;
+    const raw = String(url || '').trim();
+    if (!raw) {
+      img.removeAttribute('src');
+      pic.hidden = true;
+      return;
+    }
+    const src = raw.startsWith('/api/img?') ? raw : `/api/img?u=${encodeURIComponent(raw)}`;
+    pic.hidden = true;
+    img.onerror = () => {
+      img.removeAttribute('src');
+      pic.hidden = true;
+    };
+    img.onload = () => {
+      pic.hidden = false;
+    };
+    img.src = src;
   }
 
   /** Draws the example sentence, with the word hidden or shown. */
@@ -641,12 +684,65 @@ export class UI {
 
   // ---- results -----------------------------------------------------------
 
-  showEnd({ title, stars, max, review }) {
+  showEnd({ title, stars, max, review, correctCount, total, pattern, photos }) {
     const { el } = this;
     el.endTitle.textContent = title;
+    const correct = Number(correctCount) || 0;
+    const rounds = Number(total) || max / 3 || 10;
     el.endScore.textContent = `You earned ${stars} of ${max} stars.`;
+    el.endCorrect.hidden = false;
+    el.endCorrect.textContent = `${correct}/${rounds} correct`;
     const ratio = stars / max;
     el.endStars.textContent = ratio >= 0.8 ? '⭐⭐⭐' : ratio >= 0.5 ? '⭐⭐' : '⭐';
+
+    // Result grid: green/red cells (ported from p5english), no answer spoilers.
+    el.endGrid.innerHTML = '';
+    const cells = Array.isArray(pattern) ? pattern : [];
+    el.endGrid.hidden = cells.length === 0;
+    cells.forEach((ok, i) => {
+      const cell = document.createElement('div');
+      cell.className = `end-cell ${ok ? 'ok' : 'bad'}`;
+      cell.title = `#${i + 1}`;
+      const photo = photos && photos[i];
+      const raw = (photo && (photo.thumbUrl || photo.imageUrl)) || '';
+      if (raw) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        // Prefer same-origin proxy when available; fall back to the raw URL.
+        img.src = raw.startsWith('/') || raw.startsWith('http') ? raw : raw;
+        img.onerror = () => {
+          img.remove();
+          const ph = document.createElement('span');
+          ph.className = 'end-ph';
+          ph.setAttribute('aria-hidden', 'true');
+          ph.textContent = '📚';
+          cell.prepend(ph);
+        };
+        cell.append(img);
+      } else {
+        const ph = document.createElement('span');
+        ph.className = 'end-ph';
+        ph.setAttribute('aria-hidden', 'true');
+        ph.textContent = '📚';
+        cell.append(ph);
+      }
+      const badge = document.createElement('span');
+      badge.className = 'end-badge';
+      badge.textContent = ok ? '✓' : '✗';
+      cell.append(badge);
+      el.endGrid.append(cell);
+    });
+
+    // Reset share UI for a fresh run.
+    el.shareBox.querySelectorAll('.share-preview, .share-extra').forEach((n) => n.remove());
+    el.btnShare.disabled = false;
+    el.btnShare.textContent = 'Share results 📤';
+    el.btnCopyShare.hidden = true;
+    el.shareStatus.hidden = true;
+    el.shareStatus.textContent = '';
 
     el.reviewList.innerHTML = '';
     el.reviewBox.hidden = review.length === 0;
@@ -664,6 +760,37 @@ export class UI {
       el.reviewList.append(li);
     }
     el.end.hidden = false;
+  }
+
+  setShareStatus(text) {
+    const { el } = this;
+    if (!text) {
+      el.shareStatus.hidden = true;
+      el.shareStatus.textContent = '';
+      return;
+    }
+    el.shareStatus.hidden = false;
+    el.shareStatus.textContent = text;
+  }
+
+  showSharePreview(dataUrl, { onDownload, onCopyImage } = {}) {
+    const { el } = this;
+    if (!el.shareBox.querySelector('.share-preview')) {
+      const img = document.createElement('img');
+      img.className = 'share-preview';
+      img.alt = 'Share results card';
+      img.src = dataUrl;
+      el.shareBox.prepend(img);
+      const row = document.createElement('div');
+      row.className = 'share-box share-extra';
+      row.innerHTML = `
+        <button type="button" class="btn btn-ghost" data-act="dl">Download image</button>
+        <button type="button" class="btn btn-ghost" data-act="copyimg">Copy image</button>`;
+      el.shareBox.append(row);
+      row.querySelector('[data-act="dl"]')?.addEventListener('click', () => onDownload && onDownload());
+      row.querySelector('[data-act="copyimg"]')?.addEventListener('click', () => onCopyImage && onCopyImage());
+    }
+    el.btnCopyShare.hidden = false;
   }
 
   hideEnd() {

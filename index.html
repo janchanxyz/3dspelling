@@ -177,7 +177,12 @@
       <div id="dots" class="dots" aria-hidden="true"></div>
     </header>
 
-    <div id="word" class="word" role="group" aria-label="Fill in the missing letters"></div>
+    <div class="prompt-row">
+      <figure id="roundPic" class="round-pic" hidden>
+        <img id="roundPicImg" alt="" decoding="async">
+      </figure>
+      <div id="word" class="word" role="group" aria-label="Fill in the missing letters"></div>
+    </div>
 
     <p id="sentence" class="sentence"></p>
 
@@ -204,7 +209,15 @@
     <div class="card end-card">
       <h2 id="endTitle">Well done!</h2>
       <p id="endScore" class="end-score"></p>
+      <p id="endCorrect" class="end-correct" hidden></p>
       <div id="endStars" class="end-stars" aria-hidden="true"></div>
+      <div id="endGrid" class="end-grid" hidden aria-label="Round results"></div>
+      <div id="shareBox" class="share-box">
+        <button id="btnShare" class="btn btn-primary" type="button">Share results 📤</button>
+        <button id="btnWhatsApp" class="btn btn-ghost" type="button">WhatsApp</button>
+        <button id="btnCopyShare" class="btn btn-ghost" type="button" hidden>Copy text</button>
+      </div>
+      <p id="shareStatus" class="share-status" role="status" hidden></p>
       <div id="reviewBox">
         <h3>Words to practise</h3>
         <ul id="reviewList" class="review"></ul>

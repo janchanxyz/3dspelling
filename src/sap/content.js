@@ -9,7 +9,33 @@ const CHARACTERS = [
   { id: 'rabbit', name: 'Rabbit', defaultName: 'Bunbun', tagline: 'Bouncy and sweet', color: '#f08fb0' },
 ];
 
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = 1;
+
+/**
+ * p5english mid-size (Unsplash "regular", typically w=1080).
+ * Not the thumbnail (thumbUrl, w=400) and not a raw/full original.
+ */
+function midSizeImageUrl(entry) {
+  const raw =
+    (entry && entry.imageUrl) ||
+    (entry && Array.isArray(entry.imageUrls) && entry.imageUrls[0]) ||
+    '';
+  if (raw) return unsplashWidth(raw, 1080) || String(raw);
+  const thumb = (entry && entry.thumbUrl) || '';
+  return thumb ? unsplashWidth(thumb, 1080) || String(thumb) : '';
+}
+
+function unsplashWidth(url, width) {
+  try {
+    const u = new URL(url);
+    if (!/unsplash\.com$/i.test(u.hostname) && !u.hostname.endsWith('.unsplash.com')) return url;
+    u.searchParams.set('w', String(width));
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 
 function blankExampleSentence(example, word) {
   const ex = String(example || '');
@@ -47,6 +73,8 @@ export async function buildRounds(dateStr) {
       hint: String(puzzle.zh || ''),
       _word: puzzle.word,
       _wordId: puzzle.id || puzzle.word,
+      _imageUrl: midSizeImageUrl(entry),
+      _thumbUrl: String(entry.thumbUrl || entry.imageUrl || ''),
     };
   });
 }
@@ -56,10 +84,11 @@ export function getCharacters() {
 }
 
 export function roundView(round) {
-  const { _word, _wordId, ...view } = round;
+  const { _word, _wordId, _imageUrl, _thumbUrl, ...view } = round;
   void _word;
   void _wordId;
-  return view;
+  void _thumbUrl;
+  return { ...view, imageUrl: _imageUrl || '' };
 }
 
 /** Grades one attempt (same rules as spell-a-pet Go backend). */

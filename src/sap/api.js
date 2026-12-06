@@ -38,6 +38,13 @@ export const api = {
   },
   metaForRoundIndex(index) {
     const r = fullRounds[index];
-    return r ? { word: r._word, wordId: r._wordId } : { word: '', wordId: '' };
+    return r ? { word: r._word, wordId: r._wordId, imageUrl: r._imageUrl || '' } : { word: '', wordId: '', imageUrl: '' };
+  },
+  /** Image URLs for the current day's rounds (for the share card). */
+  sharePhotos() {
+    return fullRounds.map((r) => ({
+      imageUrl: r._imageUrl || '',
+      thumbUrl: r._thumbUrl || r._imageUrl || '',
+    }));
   },
 };

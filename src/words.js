@@ -111,7 +111,7 @@ export function proxiedImageUrl(absoluteUrl) {
     const normalized = toMobileThumb(absoluteUrl);
     const u = new URL(
       normalized,
-      typeof window !== 'undefined' ? window.location.origin : 'https://p5english.chanplanet.workers.dev',
+      typeof window !== 'undefined' ? window.location.origin : 'https://3dspelling.chanplanet.workers.dev',
     );
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
     return `/api/img?u=${encodeURIComponent(u.toString())}`;

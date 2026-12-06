@@ -96,6 +96,9 @@ class Game {
       },
       onAgain: () => this.again(),
       onNewPet: () => this.newPet(),
+      onShare: () => this.shareResults(),
+      onWhatsApp: () => this.shareWhatsApp(),
+      onCopyShare: () => this.copyShareText(),
     });
 
     this.characters = [];
@@ -124,6 +127,9 @@ class Game {
     this.careEnabled = null;
     this.lastPat = 0;
     this.sound = true;
+    this.sharePayload = null;
+    this.shareCard = null;
+    this.sharePattern = [];
 
     this.save = loadSave();
     this.lastFrame = performance.now();
@@ -498,13 +504,13 @@ class Game {
     const word = wordOf(round);
     const last = this.roundIndex === this.rounds.length - 1;
 
+    // One submit per round: correct or incorrect, then Next (no second try).
     if (res.correct) {
-      const stars = res.attempt === 1 ? 3 : 2;
-      this.completeRound({ word, sentence: round.sentence, stars, attempts: res.attempt });
+      this.completeRound({ word, sentence: round.sentence, stars: 3, attempts: 1, missed: false });
       this.phase = 'correct';
       this.ui.showAnswer(word);
       this.ui.setPhase(last ? 'last' : 'correct');
-      this.ui.setFeedback(stars === 3 ? `Spot on! The word is "${word}".` : `Well done! The word is "${word}".`, 'good');
+      this.ui.setFeedback(`Spot on! The word is "${word}".`, 'good');
       sfx.correct();
       this.treats++;
       this.stats.happiness = clampStat(this.stats.happiness + 10);
@@ -514,30 +520,20 @@ class Game {
       const streak = this.streak();
       this.pet.happy(streak >= 3);
       this.ui.say(pick(['Yay! 🎉', 'Great job! 🌟', 'You did it! 🎈', 'So clever! 🧠']), 2200);
-      speech.say([{ text: stars === 3 ? 'Spot on!' : 'Well done!', rate: 0.95 }, { pause: 150 }, { text: word, rate: 0.72 }]);
+      speech.say([{ text: 'Spot on!', rate: 0.95 }, { pause: 150 }, { text: word, rate: 0.72 }]);
       if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
-    } else if (res.revealed) {
-      this.completeRound({ word, sentence: round.sentence, stars: 1, attempts: res.attempt, missed: true });
+    } else {
+      this.completeRound({ word, sentence: round.sentence, stars: 0, attempts: 1, missed: true });
       this.phase = 'revealed';
       this.ui.showAnswer(word, { missed: true });
       this.ui.setPhase(last ? 'last' : 'correct');
-      this.ui.setFeedback(`The word is "${word}". Keep practising!`, 'info');
+      this.ui.setFeedback(`Not quite. The word is "${word}".`, 'bad');
       sfx.wrong();
       this.stats.happiness = clampStat(this.stats.happiness - 4);
       this.pet.sad();
-      this.ui.say("I'll try harder next time! 💪", 2600);
+      this.ui.say(pick(["I'll try harder next time! 💪", 'So close! 🌈', 'Onto the next word! 🌟']), 2600);
       speech.say([{ text: 'The word is', rate: 0.9 }, { pause: 120 }, { text: word, rate: 0.7 }]);
       if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
-    } else {
-      this.attempt = res.attempt + 1;
-      this.ui.markWrong(res.wrongIndexes);
-      this.ui.showHint(true);
-      const kept = this.ui.answer().length - res.wrongIndexes.length;
-      this.ui.setFeedback(kept > 0 ? 'Not quite. The green letters are right. Try again!' : 'Not quite. Listen again and try once more!', 'bad');
-      sfx.wrong();
-      this.stats.happiness = clampStat(this.stats.happiness - 4);
-      this.pet.sad();
-      this.ui.say(pick(['Almost! Try again 💪', 'Oops! Listen again 👂', 'So close! 🌈']), 2400);
     }
 
     this.refreshHud();
@@ -564,20 +560,156 @@ class Game {
     else this.startRound(this.roundIndex + 1);
   }
 
-  finish() {
+  async finish() {
     this.state = 'finished';
     this.ui.hideGame();
-    const max = this.rounds.length * 3;
+    const total = this.rounds.length;
+    const max = total * 3;
+    const correctCount = this.results.filter((r) => r && !r.missed).length;
+    const pattern = this.results.map((r) => (r && !r.missed ? 1 : 0));
+    while (pattern.length < total) pattern.push(0);
     const ratio = this.stars / max;
     const title = ratio >= 0.9 ? 'Amazing!' : ratio >= 0.7 ? 'Great work!' : ratio >= 0.4 ? 'Good effort!' : 'Keep going!';
-    const review = this.results.filter((r) => r && r.stars < 3);
-    this.ui.showEnd({ title, stars: this.stars, max, review });
+    const review = this.results.filter((r) => r && (r.missed || r.stars < 3));
+
+    const daily = await import('../daily.js');
+    const { proxiedImageUrl } = await import('../words.js');
+    const dateStr = daily.hkDateString();
+    this.sharePattern = pattern;
+    this.sharePayload = daily.buildSharePayload(dateStr, pattern, correctCount);
+    this.shareCard = null;
+    const photos = (api.sharePhotos() || []).map((p) => {
+      const raw = p.thumbUrl || p.imageUrl || '';
+      const via = proxiedImageUrl(raw) || raw;
+      return { imageUrl: via, thumbUrl: via };
+    });
+
+    this.ui.showEnd({
+      title,
+      stars: this.stars,
+      max,
+      review,
+      correctCount,
+      total,
+      pattern,
+      photos,
+    });
     this.refreshLayout();
     sfx.fanfare();
     this.pet.setMood('joyful');
     this.pet.celebrate();
-    speech.say([{ text: `${title} You earned ${this.stars} stars.`, rate: 0.92 }]);
+    speech.say([{ text: `${title} You got ${correctCount} out of ${total} correct.`, rate: 0.92 }]);
     this.saveProgress();
+
+    // Pre-render the share card quietly (same as p5english).
+    try {
+      await this.buildShareCard();
+    } catch (err) {
+      console.warn('share card pre-render failed', err);
+    }
+  }
+
+  async buildShareCard() {
+    if (!this.sharePayload) return null;
+    const { renderShareCard } = await import('./share-card.js');
+    const photos = (api.sharePhotos() || []).map((p) => ({
+      imageUrl: p.imageUrl || p.thumbUrl || '',
+      thumbUrl: p.thumbUrl || p.imageUrl || '',
+    }));
+    this.shareCard = await renderShareCard({
+      dateStr: this.sharePayload.d,
+      pattern: this.sharePattern,
+      score: this.sharePayload.sc,
+      photos,
+    });
+    return this.shareCard;
+  }
+
+  async shareResults() {
+    if (!this.sharePayload) return;
+    const btn = this.ui.el.btnShare;
+    btn.disabled = true;
+    btn.textContent = 'Preparing…';
+    this.ui.setShareStatus('');
+    try {
+      const daily = await import('../daily.js');
+      const {
+        renderShareCard,
+        formatShareCaption,
+        canShareFiles,
+        copyImageToClipboard,
+        downloadBlob,
+      } = await import('./share-card.js');
+      const card = this.shareCard || (await this.buildShareCard());
+      const caption = formatShareCaption(this.sharePayload);
+      this.ui.showSharePreview(card.dataUrl, {
+        onDownload: () => {
+          downloadBlob(card.blob, card.file.name);
+          this.ui.setShareStatus('Downloaded the results image.');
+        },
+        onCopyImage: async () => {
+          try {
+            await copyImageToClipboard(card.blob);
+            this.ui.setShareStatus('Copied the results image.');
+          } catch {
+            this.ui.setShareStatus('Could not copy the image — try Download.');
+          }
+        },
+      });
+
+      if (canShareFiles()) {
+        try {
+          await navigator.share({
+            files: [card.file],
+            title: '3D Spell-a-Pet',
+            text: caption,
+          });
+          this.ui.setShareStatus('Shared!');
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      // Fallback: copy caption + link (WhatsApp and others can paste it).
+      const text = daily.formatShareText(this.sharePayload, daily.SHARE_SITE);
+      try {
+        await navigator.clipboard.writeText(text);
+        this.ui.setShareStatus('Copied share text — paste it into WhatsApp or Messages.');
+        this.ui.el.btnCopyShare.hidden = false;
+      } catch {
+        this.ui.setShareStatus('Long-press the image to share, or use WhatsApp.');
+        this.ui.el.btnCopyShare.hidden = false;
+      }
+    } catch (err) {
+      console.error(err);
+      this.ui.setShareStatus('Could not build the results card. Try WhatsApp text share.');
+      this.ui.el.btnCopyShare.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Share results 📤';
+    }
+  }
+
+  async shareWhatsApp() {
+    if (!this.sharePayload) return;
+    const daily = await import('../daily.js');
+    const text = daily.formatShareText(this.sharePayload, daily.SHARE_SITE);
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank', 'noopener');
+    this.ui.setShareStatus('Opening WhatsApp…');
+  }
+
+  async copyShareText() {
+    if (!this.sharePayload) return;
+    const daily = await import('../daily.js');
+    const text = daily.formatShareText(this.sharePayload, daily.SHARE_SITE);
+    try {
+      await navigator.clipboard.writeText(text);
+      this.ui.setShareStatus('Copied share text.');
+    } catch {
+      this.ui.setShareStatus('Copy failed — select the text from WhatsApp share instead.');
+    }
   }
 
   again() {
