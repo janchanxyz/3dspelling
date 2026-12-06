@@ -87,6 +87,23 @@ class Sfx {
     });
   }
 
+  giggle(i = 0) {
+    this.tone(880 + (i % 2) * 180, { duration: 0.07, type: 'triangle', volume: 0.1, slideTo: 1150 + (i % 2) * 150 });
+  }
+
+  sneeze() {
+    this.tone(900, { duration: 0.22, type: 'sawtooth', volume: 0.08, slideTo: 220 });
+    this.tone(170, { duration: 0.18, type: 'square', volume: 0.05, delay: 0.02, slideTo: 90 });
+  }
+
+  thud() {
+    this.tone(140, { duration: 0.14, type: 'sine', volume: 0.22, slideTo: 60 });
+  }
+
+  boing() {
+    this.tone(320, { duration: 0.16, type: 'sine', volume: 0.12, slideTo: 640 });
+  }
+
   snore() {
     this.tone(220, { duration: 0.5, type: 'sine', volume: 0.06, slideTo: 160 });
     this.tone(330, { duration: 0.4, type: 'sine', volume: 0.05, delay: 0.7, slideTo: 440 });

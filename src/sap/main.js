@@ -840,7 +840,9 @@ class Game {
       if (id) this.chooseEgg(id);
       return;
     }
-    if (this.stage && this.pet && this.state !== 'hatching' && this.stage.hits(e.clientX, e.clientY, [this.pet.root])) this.pat();
+    if (!this.stage || !this.pet || this.state === 'hatching' || this.state === 'loading') return;
+    const hit = this.stage.pick(e.clientX, e.clientY, [this.pet.root]);
+    if (hit) this.touch(this.pet.zoneOf(hit));
   }
 
   onHover(e) {
@@ -850,14 +852,26 @@ class Game {
     this.canvas.style.cursor = pointer ? 'pointer' : 'default';
   }
 
-  pat() {
-    const now = performance.now();
-    if (this.pet.busy || now - this.lastPat < 1200) return;
-    this.lastPat = now;
-    sfx.pop();
+  /** The player tapped a part of the pet: react, say something, cheer it up. */
+  touch(zone) {
+    if (!zone || !this.pet || !this.pet.react(zone)) return;
     this.stats.happiness = clampStat(this.stats.happiness + 3);
-    this.ui.say(pick(['Hehe! 💕', 'That tickles! ✨', 'Hello! 🐾']), 1600);
-    this.pet.pat();
+    const lines = {
+      head: ['Mmm, that feels nice! 💕', 'A head rub! ✨'],
+      ear: ['That tickles! 👂', 'My ears! 🐾'],
+      eye: ['Ouch, my eye! 👀', 'Careful! 😆'],
+      mouth: ['Hehehe! 😄', 'That tickles! 🤭'],
+      nose: ['Ah… ah… choo! 🤧', 'My nose! 👃'],
+      neck: ['Eek, that tickles! 😂', 'Not the neck! 🙈'],
+      arm: ['High five! ✋', 'Up top! ⭐'],
+      leg: ['Hey, my toes! 🐾', 'My foot! 🦶'],
+      tail: ['My tail! 🙀', 'Careful with the tail! 😺'],
+      belly: ['Hehe! 💕', 'That tickles! ✨', 'Hello! 🐾'],
+      body: ['Hehe! 💕', 'That tickles! ✨', 'Hello! 🐾'],
+    };
+    const part = zone.replace(/[LR]$/, '');
+    this.ui.say(pick(lines[part] || lines.body), 1800);
+    this.refreshHud();
   }
 
   // ---- settings and saving -----------------------------------------------

@@ -38,6 +38,8 @@ export function buildBear() {
   const nose = ball(0.1, dark, [1.35, 0.9, 0.8], { cast: false });
   nose.position.set(0, -0.17, muzzleZ + 0.25);
   s.head.add(nose);
+  s.nose = nose;
+  s.muzzle = muzzle;
 
   addTail(s, fur, ball(0.19, fur));
 

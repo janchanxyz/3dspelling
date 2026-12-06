@@ -219,6 +219,8 @@ export function buildBase({ fur, belly, bodyR = 0.7, bodyScale = [1, 1.03, 0.92]
   return {
     root,
     bodyPivot,
+    body,
+    tummy,
     headPivot,
     head,
     headMesh,

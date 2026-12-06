@@ -61,6 +61,7 @@ export function buildCat() {
   const nose = ball(0.062, pink, [1.3, 0.85, 0.7], { cast: false });
   nose.position.set(0, -0.22, s.surf.z(0, -0.22) + 0.03);
   s.head.add(nose);
+  s.nose = nose;
 
   // Tail curls up beside the body so it is visible from the front.
   const base = [-0.25, 0.3, -0.5];

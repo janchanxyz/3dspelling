@@ -84,6 +84,7 @@ export function buildRabbit() {
   const nose = ball(0.065, noseMat, [1.3, 0.85, 0.7], { cast: false });
   nose.position.set(0, -0.2, s.surf.z(0, -0.2) + 0.03);
   s.head.add(nose);
+  s.nose = nose;
 
   // A short line from the nose down to the mouth, as rabbits are drawn.
   const line = mesh(new THREE.CapsuleGeometry(0.011, 0.1, 4, 8), MOUTH_LINE, { cast: false });

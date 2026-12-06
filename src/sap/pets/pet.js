@@ -22,6 +22,7 @@ const REST = {
   rootTiltZ: 0,
   stretch: 1,
   squash: 1,
+  headLift: 0,
   headX: 0,
   headY: 0,
   headZ: 0,
@@ -32,6 +33,8 @@ const REST = {
   earL: 0,
   earR: 0,
   tail: 0,
+  footL: 0,
+  footR: 0,
 };
 
 const GESTURE_REST = {
@@ -91,6 +94,7 @@ const SPECIES_GESTURES = {
 };
 
 const clamp = THREE.MathUtils.clamp;
+const PROXY_MATERIAL = new THREE.MeshBasicMaterial();
 
 function makeApple() {
   const g = new THREE.Group();
@@ -147,8 +151,105 @@ export class Pet {
     this.look = { x: 0, y: 0, targetX: 0, targetY: 0 };
     this.home = new THREE.Vector3();
     this.footBaseY = this.footR ? this.footR.position.y : 0;
+    this.tailSide = this.tail && this.tail.position.x < 0 ? -1 : 1;
+    this.lastTouch = {};
+    this.tagZones();
 
     parent.add(this.root);
+  }
+
+  /** Labels every mesh with the body part it belongs to, for touch reactions. */
+  tagZones() {
+    const tag = (object, zone) => {
+      if (object) {
+        object.traverse((o) => {
+          if (o.isMesh) o.userData.zone = zone;
+        });
+      }
+    };
+    // Broad parts first, then the specific ones they contain.
+    tag(this.root, 'body');
+    tag(this.bodyPivot, 'body');
+    tag(this.tummy, 'belly');
+    tag(this.scarf, 'neck');
+    tag(this.footL, 'legL');
+    tag(this.footR, 'legR');
+    tag(this.head, 'head');
+    tag(this.earL, 'earL');
+    tag(this.earR, 'earR');
+    tag(this.armL, 'armL');
+    tag(this.armR, 'armR');
+    tag(this.tail, 'tail');
+    tag(this.muzzle, 'mouth');
+    if (this.mouth) tag(this.mouth.group, 'mouth');
+    for (const eye of this.eyes) tag(eye.group, 'eye');
+    tag(this.nose, 'nose');
+    // Small parts get an invisible, slightly larger stand-in so a finger
+    // does not have to hit them exactly.
+    this.addTailProxy();
+    this.addProxy(this.earL, 'earL', 0.08);
+    this.addProxy(this.earR, 'earR', 0.08);
+    this.addProxy(this.nose, 'nose', 0.05);
+    if (this.mouth) this.addProxy(this.mouth.group, 'mouth', 0.05);
+    for (const eye of this.eyes) this.addProxy(eye.group, 'eye', 0.05);
+  }
+
+  /**
+   * A tail is thin, so it gets a row of invisible balls along its length.
+   * They are never drawn; a tap that lands on one counts as a tap on the tail.
+   */
+  addTailProxy() {
+    if (!this.tail) return;
+    this.root.updateMatrixWorld(true);
+    const spots = [];
+    this.tail.traverse((o) => {
+      if (!o.isMesh || o.userData.zone !== 'tail' || o.geometry.attributes.position.count < 4) return;
+      const pos = o.geometry.attributes.position;
+      const step = Math.max(1, Math.floor(pos.count / 24));
+      for (let i = 0; i < pos.count; i += step) {
+        const v = o.localToWorld(new THREE.Vector3().fromBufferAttribute(pos, i));
+        // Only the part that sticks out from behind the body: balls next to
+        // the body would catch taps meant for the arms or the tummy.
+        const local = this.root.worldToLocal(v.clone());
+        if (Math.abs(local.x) < 0.85 && local.y < 1.0) continue;
+        if (spots.every((p) => p.distanceTo(v) > 0.24)) spots.push(v);
+      }
+    });
+    for (const v of spots) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), PROXY_MATERIAL);
+      ball.visible = false;
+      ball.userData.zone = 'tail';
+      ball.position.copy(v);
+      this.tail.attach(ball); // moves with the tail
+    }
+  }
+
+  /**
+   * Adds an invisible box around `object`, tagged with the same zone. It is
+   * never drawn, but a tap that lands on it counts as a tap on the part.
+   */
+  addProxy(object, zone, pad) {
+    if (!object) return;
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(object);
+    const size = box.getSize(new THREE.Vector3()).addScalar(pad * 2);
+    const proxy = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), PROXY_MATERIAL);
+    proxy.visible = false;
+    proxy.userData.zone = zone;
+    object.attach(proxy); // moves and turns with the part
+  }
+
+  /**
+   * Which part of the body a click hit: head, earL/earR, eye, mouth, nose,
+   * neck, armL/armR, legL/legR, belly, tail or body.
+   */
+  zoneOf(hit) {
+    const zone = hit.object.userData.zone;
+    if (!zone) return null;
+    if (zone !== 'body' && zone !== 'belly') return zone;
+    // The upper part of the body (or of the tummy patch), just under the
+    // head, counts as the neck.
+    return this.root.worldToLocal(hit.point.clone()).y > 0.85 ? 'neck' : zone;
   }
 
   /** Puts the pet on a spot on the island. */
@@ -519,6 +620,219 @@ export class Pet {
     this.end();
   }
 
+  // ---- touch reactions ---------------------------------------------------
+  // Each body part reacts in its own way when the player taps it.
+
+  /**
+   * Reacts to a tap on a body part (see zoneOf). Returns false when nothing
+   * happened, either because the pet is busy or because that part was just
+   * tapped a moment ago.
+   */
+  react(zone) {
+    if (this.busy || !zone) return false;
+    const now = performance.now();
+    if (now - (this.lastTouch[zone] || 0) < 1200) return false;
+    this.lastTouch[zone] = now;
+
+    const side = zone.endsWith('L') ? -1 : zone.endsWith('R') ? 1 : 0;
+    const part = zone.replace(/[LR]$/, '');
+    const reactions = {
+      head: () => this.rubHead(),
+      ear: () => this.earFlick(side),
+      eye: () => this.eyePoke(side),
+      mouth: () => this.giggle(),
+      nose: () => this.sneeze(),
+      neck: () => this.neckTickle(),
+      arm: () => this.highFive(side),
+      leg: () => this.stomp(side),
+      tail: () => this.tailFlick(),
+      belly: () => this.pat(),
+      body: () => this.pat(),
+    };
+    (reactions[part] || reactions.body)();
+    return true;
+  }
+
+  /** Head: leans into a rub. */
+  async rubHead() {
+    this.begin();
+    await this.settle(0.08);
+    this.setFace('closed', 'smile');
+    sfx.pop();
+    this.burst('heart', 2, { speed: 1.7, sideways: 0.8, size: 0.34, life: 1, spread: 0.3 });
+    for (let i = 0; i < 2; i++) {
+      await Promise.all([this.to('headZ', 0.18, 0.3, ease.inOutSine), this.to('rootTiltZ', 0.04, 0.3, ease.inOutSine)]);
+      await Promise.all([this.to('headZ', -0.18, 0.5, ease.inOutSine), this.to('rootTiltZ', -0.04, 0.5, ease.inOutSine)]);
+    }
+    await Promise.all([this.to('headZ', 0, 0.3), this.to('rootTiltZ', 0, 0.3)]);
+    this.setFace('open', 'smile');
+    await this.relax(0.2);
+    this.end();
+  }
+
+  /** Ear: the ear that was touched flicks, and the head leans towards it. */
+  async earFlick(side) {
+    this.begin();
+    await this.settle(0.08);
+    this.setFace('closed', 'smile');
+    const ear = side < 0 ? 'earL' : 'earR';
+    const amount = Math.max(0.5, this.rest.droop * 0.7);
+    await this.to('headZ', side < 0 ? 0.14 : -0.14, 0.12);
+    for (let i = 0; i < 3; i++) {
+      sfx.boing();
+      await this.to(ear, amount, 0.08, ease.outQuad);
+      await this.to(ear, 0, 0.12, ease.outBack);
+    }
+    this.burst('sparkle', 2, { speed: 1.4, sideways: 0.6, size: 0.26, life: 0.6, spread: 0.1 }, [side * 0.9, 0.9, 0.3]);
+    await this.to('headZ', 0, 0.2);
+    this.setFace('open', 'smile');
+    await this.relax(0.2);
+    this.end();
+  }
+
+  /** Eye: blinks hard, pulls back and rubs it with a paw. */
+  async eyePoke(side) {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('closed', 'oh');
+    sfx.pop();
+    await Promise.all([this.to('headX', -0.22, 0.12, ease.outQuad), this.to('rootZ', -0.18, 0.12, ease.outQuad)]);
+    const arm = side < 0 ? 'armL' : 'armR';
+    const armX = side < 0 ? 'armLX' : 'armRX';
+    await Promise.all([this.to(armX, 2.0, 0.22, ease.outBack), this.to(arm, -0.25, 0.22), this.to('headX', 0.05, 0.22)]);
+    for (let i = 0; i < 3; i++) {
+      await this.to(armX, 1.8, 0.09);
+      await this.to(armX, 2.0, 0.09);
+    }
+    const eye = this.eyes[side < 0 ? 0 : 1];
+    this.particles.emit('tear', eye.group.getWorldPosition(new THREE.Vector3()), { count: 1, speed: 1.2, sideways: 0.4, size: 0.2, life: 0.7, spread: 0.03 });
+    this.setFace('open', 'oh');
+    await Promise.all([this.to(armX, 0, 0.25), this.to(arm, 0, 0.25), this.to('headX', 0, 0.25), this.to('rootZ', 0, 0.25)]);
+    this.setFace('open', 'smile');
+    await this.relax(0.15);
+    this.end();
+  }
+
+  /** Mouth: a fit of giggles. */
+  async giggle() {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('happy', 'open');
+    await Promise.all([this.to('armL', 0.45, 0.1), this.to('armR', 0.45, 0.1)]);
+    for (let i = 0; i < 5; i++) {
+      sfx.giggle(i);
+      await Promise.all([this.to('rootY', 0.1, 0.07, ease.outQuad), this.to('headZ', i % 2 ? -0.07 : 0.07, 0.07), this.to('stretch', 1.04, 0.07)]);
+      await Promise.all([this.to('rootY', 0, 0.08, ease.inQuad), this.to('stretch', 0.97, 0.08)]);
+    }
+    await Promise.all([this.to('headZ', 0, 0.15), this.to('stretch', 1, 0.15), this.to('armL', 0, 0.15), this.to('armR', 0, 0.15)]);
+    this.setFace('open', 'smile');
+    await this.relax(0.15);
+    this.end();
+  }
+
+  /** Nose: ah, ah, choo. */
+  async sneeze() {
+    this.begin();
+    await this.settle(0.08);
+    this.setFace('open', 'oh');
+    await Promise.all([this.to('headX', -0.16, 0.22, ease.inOutSine), this.to('stretch', 1.04, 0.22)]);
+    await this.to('headX', -0.02, 0.14);
+    await Promise.all([this.to('headX', -0.28, 0.25, ease.inOutSine), this.to('armL', 0.6, 0.25), this.to('armR', 0.6, 0.25), this.to('stretch', 1.08, 0.25)]);
+    await this.tw.wait(0.18);
+    this.setFace('closed', 'open');
+    sfx.sneeze();
+    this.burst('dust', 4, { speed: 1.6, sideways: 1.2, size: 0.4, life: 0.8, spread: 0.15 }, [0, -0.35, 1.0]);
+    await Promise.all([this.to('headX', 0.38, 0.1, ease.outQuad), this.to('stretch', 0.9, 0.1), this.to('squash', 1.06, 0.1), this.to('armL', 0, 0.1), this.to('armR', 0, 0.1)]);
+    await this.tw.wait(0.35);
+    this.setFace('open', 'smile');
+    await this.relax(0.3);
+    this.end();
+  }
+
+  /** Neck: scrunches up, then bursts into giggles. */
+  async neckTickle() {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('closed', 'oh');
+    sfx.pop();
+    await Promise.all([
+      this.to('headLift', -0.16, 0.14),
+      this.to('stretch', 0.93, 0.14),
+      this.to('headZ', 0.1, 0.14),
+      this.to('armLX', 0.9, 0.14),
+      this.to('armRX', 0.9, 0.14),
+      this.to('armL', -0.2, 0.14),
+      this.to('armR', -0.2, 0.14),
+    ]);
+    await this.tw.wait(0.5);
+    await Promise.all([
+      this.to('headLift', 0, 0.15),
+      this.to('stretch', 1, 0.15),
+      this.to('headZ', 0, 0.15),
+      this.to('armLX', 0, 0.15),
+      this.to('armRX', 0, 0.15),
+      this.to('armL', 0, 0.15),
+      this.to('armR', 0, 0.15),
+    ]);
+    this.end();
+    await this.giggle();
+  }
+
+  /** Arm: a high five with the arm that was touched. */
+  async highFive(side) {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('happy', 'open');
+    const arm = side < 0 ? 'armL' : 'armR';
+    const armX = side < 0 ? 'armLX' : 'armRX';
+    await Promise.all([this.to(arm, 1.5, 0.16, ease.outBack), this.to(armX, 0.5, 0.16)]);
+    await this.to(armX, 1.1, 0.08, ease.outQuad);
+    sfx.pop();
+    const paw = this[arm].getWorldPosition(new THREE.Vector3());
+    this.particles.emit('star', paw, { count: 3, speed: 1.6, sideways: 0.9, size: 0.3, life: 0.7, spread: 0.1 });
+    await this.to(armX, 0.5, 0.16);
+    await Promise.all([this.to(arm, 0, 0.25), this.to(armX, 0, 0.25)]);
+    this.setFace('open', 'smile');
+    await this.relax(0.15);
+    this.end();
+  }
+
+  /** Leg: lifts the foot that was touched and stomps it. */
+  async stomp(side) {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('open', 'oh');
+    const foot = side < 0 ? 'footL' : 'footR';
+    await this.to(foot, 0.22, 0.14, ease.outQuad);
+    for (let i = 0; i < 2; i++) {
+      await this.to(foot, 0, 0.07, ease.inQuad);
+      sfx.thud();
+      await Promise.all([this.to('stretch', 0.95, 0.06), this.to('squash', 1.04, 0.06)]);
+      await Promise.all([this.to('stretch', 1, 0.1), this.to('squash', 1, 0.1)]);
+      if (i === 0) await this.to(foot, 0.22, 0.14, ease.outQuad);
+    }
+    this.setFace('happy', 'smile');
+    await this.relax(0.15);
+    this.end();
+  }
+
+  /** Tail: swishes it and looks round. */
+  async tailFlick() {
+    this.begin();
+    await this.settle(0.06);
+    this.setFace('open', 'oh');
+    await this.to('headY', this.tailSide * 0.55, 0.2, ease.inOutSine);
+    for (let i = 0; i < 3; i++) {
+      sfx.boing();
+      await this.to('tail', 0.9, 0.09);
+      await this.to('tail', -0.9, 0.09);
+    }
+    this.setFace('happy', 'smile');
+    await Promise.all([this.to('tail', 0, 0.12), this.to('headY', 0, 0.25)]);
+    await this.relax(0.15);
+    this.end();
+  }
+
   // ---- mood gestures -----------------------------------------------------
   // Small movements that play while the pet is idle. They are cancelled the
   // moment a real action starts.
@@ -815,6 +1129,7 @@ export class Pet {
     const stretch = p.stretch + o.stretch + g.stretch;
     this.bodyPivot.scale.set(squash, stretch, squash);
 
+    this.headPivot.position.y = r.neckY + p.headLift;
     this.headPivot.rotation.set(p.headX + o.headX + g.headX, p.headY + o.headY + g.headY, p.headZ + o.headZ + g.headZ);
     this.armL.rotation.set(-(p.armLX + o.armLX + g.armLX), 0, -(r.armTilt + p.armL + o.armL + g.armL));
     this.armR.rotation.set(-(p.armRX + o.armRX + g.armRX), 0, r.armTilt + p.armR + o.armR + g.armR);
@@ -823,11 +1138,15 @@ export class Pet {
     if (this.earR) this.earR.rotation.z = r.earR - p.earR - o.earR - g.earR;
     if (this.tail) this.tail.rotation.y = p.tail + o.tail + g.tail;
 
-    // A tapping or thumping foot.
+    // A tapping, thumping or stomping foot.
+    if (this.footL) {
+      this.footL.position.y = this.footBaseY + p.footL;
+      this.footL.rotation.x = -p.footL * 2.5;
+    }
     if (this.footR) {
-      const tap = o.tap + g.tap;
-      this.footR.position.y = this.footBaseY + tap;
-      this.footR.rotation.x = -tap * 2.5;
+      const lift = p.footR + o.tap + g.tap;
+      this.footR.position.y = this.footBaseY + lift;
+      this.footR.rotation.x = -lift * 2.5;
     }
 
     // Blink and droopy eyelids squash the open eye to a line.

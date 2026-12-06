@@ -59,6 +59,7 @@ export function buildPenguin() {
   beak.scale.set(1.25, 1, 0.7);
   beak.position.set(0, -0.15, s.surf.z(0, -0.15) + 0.1);
   s.head.add(beak);
+  s.muzzle = beak;
 
   // Scarf: a ring around the neck and one hanging end.
   const ring = mesh(new THREE.TorusGeometry(0.64, 0.115, 12, 40), scarf);
@@ -68,7 +69,10 @@ export function buildPenguin() {
   const end = mesh(new THREE.BoxGeometry(0.2, 0.46, 0.09), scarf);
   end.position.set(0.5, 0.95, 0.42);
   end.rotation.z = -0.2;
-  s.bodyPivot.add(end);
+  // Grouped so a tap on the scarf counts as a tap on the neck.
+  s.scarf = new THREE.Group();
+  s.scarf.add(ring, end);
+  s.bodyPivot.add(s.scarf);
 
   addTail(s, coat, ball(0.17, coat, [1, 0.7, 1.3]), [0, 0.28, -0.64]);
 
