@@ -150,39 +150,62 @@ class Game {
     this.canvas.addEventListener('pointermove', (e) => this.onHover(e));
 
     this.frame = this.frame.bind(this);
+    this.stageReady = new Promise((resolve, reject) => {
+      this._resolveStage = resolve;
+      this._rejectStage = reject;
+    });
     this.init();
   }
 
   async init() {
     try {
-      // Build the 3D stage and fetch the word list at the same time.
-      const [stage, characters, rounds] = await Promise.all([Stage.create(this.canvas), api.characters(), api.rounds()]);
-      this.stage = stage;
-      this.particles = new Particles(stage.scene);
+      // Show the HTML title screen first. Creating the WebGL view can stall
+      // the main thread on a first visit, which used to leave the splash up
+      // until the player refreshed.
+      const [characters, rounds] = await Promise.all([api.characters(), api.rounds()]);
       this.characters = characters.map((c) => ({ ...c, icon: PETS[c.id] ? PETS[c.id].icon : '🥚' }));
       this.rounds = rounds;
+      this.setSound(this.save ? this.save.sound !== false : true);
+      this.showTitle();
+      this.ui.hideLoading();
+      this.ready = true;
+
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      this.stage = await Stage.create(this.canvas);
+      this.particles = new Particles(this.stage.scene);
+      this.stage.onContextLost = () => {
+        speech.stop();
+        this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
+      };
       this.spawnEggs();
+      this.refreshLayout();
+      this._resolveStage();
+      this.lastFrame = performance.now();
+      requestAnimationFrame(this.frame);
     } catch (err) {
       console.error(err);
       const [title, detail] = describeFailure(err);
       this.ui.showError(title, detail);
-      return;
+      this._rejectStage(err);
     }
+  }
 
-    this.stage.onContextLost = () => {
-      speech.stop();
-      this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
-    };
-    this.setSound(this.save ? this.save.sound !== false : true);
-    this.ui.hideLoading();
-    this.showTitle();
-    this.ready = true;
-    requestAnimationFrame(this.frame);
+  async waitForStage() {
+    if (this.stage) return true;
+    try {
+      await this.stageReady;
+      return !!this.stage;
+    } catch {
+      return false;
+    }
   }
 
   // ---- main loop ---------------------------------------------------------
 
   frame(now) {
+    if (!this.stage || !this.particles) return;
     // Clamp long gaps (a background tab, a slow device) so animations stay
     // smooth instead of jumping.
     const dt = Math.min(Math.max((now - this.lastFrame) / 1000, 0), 0.25);
@@ -239,6 +262,7 @@ class Game {
 
   /** Lines the eggs up in a row: smaller and closer together on phones. */
   layoutEggs() {
+    if (!this.stage) return;
     const ids = Object.keys(this.eggs);
     const narrow = window.innerWidth / window.innerHeight < 0.8;
     const size = narrow ? 0.8 : 1;
@@ -258,6 +282,7 @@ class Game {
    * bar at the very top of a jump.
    */
   framePet() {
+    if (!this.stage || !this.character) return;
     const info = PETS[this.character.id];
     const tight = document.body.classList.contains('compact');
     this.stage.setSubject({ width: 4.4, height: info.height * (tight ? 0.82 : 1), targetY: info.targetY });
@@ -271,7 +296,9 @@ class Game {
   }
 
   async chooseEgg(id) {
-    if (this.state !== 'title' || !this.eggs[id]) return;
+    if (this.state !== 'title') return;
+    if (!this.eggs[id] && !(await this.waitForStage())) return;
+    if (!this.eggs[id]) return;
     this.state = 'hatching';
     sfx.unlock();
     sfx.pop();
@@ -322,9 +349,10 @@ class Game {
   }
 
   /** Resumes a saved run without hatching again. */
-  continueGame() {
+  async continueGame() {
     const save = this.save;
     if (this.state !== 'title' || !save) return;
+    if (!this.stage && !(await this.waitForStage())) return;
     sfx.unlock();
     sfx.click();
     this.character = this.characters.find((c) => c.id === save.character);
@@ -629,6 +657,7 @@ class Game {
   // ---- pointer -----------------------------------------------------------
 
   eggAt(x, y) {
+    if (!this.stage) return null;
     for (const [id, egg] of Object.entries(this.eggs)) {
       if (egg.group.visible && this.stage.hits(x, y, [egg.group])) return id;
     }
@@ -642,13 +671,13 @@ class Game {
       if (id) this.chooseEgg(id);
       return;
     }
-    if (this.pet && this.state !== 'hatching' && this.stage.hits(e.clientX, e.clientY, [this.pet.root])) this.pat();
+    if (this.stage && this.pet && this.state !== 'hatching' && this.stage.hits(e.clientX, e.clientY, [this.pet.root])) this.pat();
   }
 
   onHover(e) {
     let pointer = false;
     if (this.state === 'title') pointer = !!this.eggAt(e.clientX, e.clientY);
-    else if (this.pet && this.state !== 'hatching') pointer = this.stage.hits(e.clientX, e.clientY, [this.pet.root]);
+    else if (this.stage && this.pet && this.state !== 'hatching') pointer = this.stage.hits(e.clientX, e.clientY, [this.pet.root]);
     this.canvas.style.cursor = pointer ? 'pointer' : 'default';
   }
 

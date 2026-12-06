@@ -56,12 +56,16 @@
           show('The game could not be loaded.', 'Check your connection, then try again.');
         }
       }, true);
+      setTimeout(function () {
+        if (loading.hidden || loading.classList.contains('loading--error')) return;
+        if (window.game && window.game.ready) return;
+        loading.textContent = 'Loading the 3D game… The first visit can take a little longer.';
+      }, 4000);
       window.__gameBootTimer = setTimeout(function () {
         if (window.game && window.game.ready) return;
         if (loading.hidden) return;
-        if (window.game) return;
-        show('Still loading…', 'The game is taking longer than usual to download. Check your connection, then try again.');
-      }, 60000);
+        show('Still loading…', 'The game is taking longer than usual to start. Check your connection, then try again.');
+      }, 20000);
     })();
   </script>
 

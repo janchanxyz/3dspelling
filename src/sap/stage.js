@@ -57,12 +57,19 @@ export class Stage {
   static async create(canvas) {
     // The high-performance GPU is often not ready on the very first page
     // load. Try a normal context first, then retry with a short backoff.
-    const prefs = ['default', 'default', 'low-power', 'high-performance', 'default', 'high-performance'];
+    const attempts = [
+      { powerPreference: 'default', antialias: false },
+      { powerPreference: 'low-power', antialias: false },
+      { powerPreference: 'default', antialias: true },
+      { powerPreference: 'high-performance', antialias: false },
+      { powerPreference: 'default', antialias: true },
+      { powerPreference: 'high-performance', antialias: true },
+    ];
     let lastError;
-    for (let attempt = 1; attempt <= prefs.length; attempt++) {
+    for (let i = 0; i < attempts.length; i++) {
       try {
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-        const stage = new Stage(canvas, { powerPreference: prefs[attempt - 1] });
+        const stage = new Stage(canvas, attempts[i]);
         if (!stage.renderer.getContext()) {
           stage.renderer.dispose();
           throw new Error('WebGL context was not created');
@@ -70,8 +77,8 @@ export class Stage {
         return stage;
       } catch (err) {
         lastError = err;
-        console.warn(`Could not start the 3D view (attempt ${attempt} of ${prefs.length}):`, err && err.message);
-        if (attempt < prefs.length) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+        console.warn(`Could not start the 3D view (attempt ${i + 1} of ${attempts.length}):`, err && err.message);
+        if (i < attempts.length - 1) await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
       }
     }
     throw lastError;
@@ -81,7 +88,7 @@ export class Stage {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: rendererOpts.antialias !== undefined ? rendererOpts.antialias : true,
       powerPreference: rendererOpts.powerPreference || 'default',
       failIfMajorPerformanceCaveat: false,
     });
