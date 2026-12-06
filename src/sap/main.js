@@ -1,0 +1,708 @@
+// Spell-a-Pet: game flow. Ties the 3D stage, the pets, speech and the DOM UI
+// together and keeps track of progress.
+
+import { Stage } from './stage.js';
+import { Particles } from './particles.js';
+import { Pet } from './pets/pet.js';
+import { PETS } from './pets/index.js';
+import { Egg } from './egg.js';
+import { api, ApiError } from './api.js';
+import { speech, staticAudioUrl } from './speech.js';
+import { sfx } from './sfx.js';
+import { UI, showStartError } from './ui.js';
+
+const SAVE_KEY = '3dspelling-spell-a-pet.v1';
+const EGG_SPACING = 1.5;
+const STATS = ['fullness', 'happiness', 'energy'];
+// Points lost per second while playing.
+const DECAY = { fullness: 1 / 15, happiness: 1 / 25, energy: 1 / 20 };
+const LOW = 30;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const clampStat = (v) => Math.min(100, Math.max(0, v));
+
+/** The word is hidden in sentenceBlank; this reads it back out of sentence. */
+function wordOf(round) {
+  const len = round.pattern.length;
+  const i = round.sentenceBlank.indexOf('_'.repeat(len));
+  return i >= 0 ? round.sentence.slice(i, i + len) : '';
+}
+
+function loadSave() {
+  try {
+    const save = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (save && save.v === 1 && PETS[save.character] && Array.isArray(save.results)) return save;
+  } catch {
+    /* ignore unreadable saves */
+  }
+  return null;
+}
+
+/** Turns a start-up failure into a short title and a sentence of advice. */
+function describeFailure(err) {
+  const message = String((err && err.message) || err);
+  if (/webgl/i.test(message)) {
+    return [
+      'This device cannot show the 3D view.',
+      'The browser has WebGL switched off or does not support it. Try Chrome, Edge or Safari, or ask your teacher to turn on hardware acceleration.',
+    ];
+  }
+  if (err instanceof ApiError) {
+    return ['The server had a problem.', 'Please try again in a moment.'];
+  }
+  if (err instanceof TypeError || err.name === 'AbortError') {
+    return ['The game could not reach the server.', 'Check your connection, then try again.'];
+  }
+  return ['The game could not start.', 'Please try again. If it keeps happening, try Chrome, Edge or Safari.'];
+}
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById('stage');
+    this.stage = null;
+    this.particles = null;
+    this.ready = false;
+    this.ui = new UI({
+      onChooseEgg: (id) => this.chooseEgg(id),
+      onContinue: () => this.continueGame(),
+      onNamed: (name) => this.named(name),
+      onHearWord: () => this.hearWord(),
+      onHearSentence: () => this.hearSentence(),
+      onHint: () => this.showHint(),
+      onCheck: () => this.check(),
+      onNext: () => this.next(),
+      onEnter: () => (this.phase === 'input' ? this.check() : this.next()),
+      onType: () => sfx.type(),
+      onFeed: () => this.feed(),
+      onPlay: () => this.play(),
+      onRest: () => this.rest(),
+      onToggleSound: () => this.toggleSound(),
+      onHearReview: (item) => {
+        const id = String(item.word || '')
+          .toLowerCase()
+          .replace(/[^a-z]/g, '');
+        speech.say([
+          { text: item.word, rate: 0.72, audioUrl: staticAudioUrl('w', id) },
+          { pause: 250 },
+          { text: item.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', id) },
+        ]);
+      },
+      onAgain: () => this.again(),
+      onNewPet: () => this.newPet(),
+    });
+
+    this.characters = [];
+    this.rounds = [];
+    this.eggs = {};
+    this.pet = null;
+    this.character = null;
+    this.petName = '';
+
+    this.state = 'loading'; // loading | title | hatching | naming | playing | finished
+    this.phase = 'input'; // input | correct | revealed
+    this.roundIndex = 0;
+    this.roundToken = 0;
+    this.attempt = 1;
+    this.checking = false;
+    this.results = [];
+    this.stats = { fullness: 80, happiness: 80, energy: 80 };
+    this.treats = 0;
+    this.stars = 0;
+    this.warned = {};
+    this.hudTimer = 0;
+    this.careEnabled = null;
+    this.lastPat = 0;
+    this.sound = true;
+
+    this.save = loadSave();
+    this.lastFrame = performance.now();
+    this.time = 0;
+    this.frameAvg = 1 / 60;
+    this.qualityTimer = 0;
+
+    speech.onChange((speaking) => {
+      if (this.pet) this.pet.talking = speaking;
+      this.ui.setSpeaking(speaking);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) speech.stop();
+    });
+    window.addEventListener('resize', () => {
+      if (this.state === 'title') this.layoutEggs();
+      else if (this.character) this.framePet();
+      this.refreshLayout();
+    });
+    // The phone's own keyboard still opens for the pet's name. Lift whatever
+    // sits at the bottom (the naming card) so it stays visible. Letter boxes
+    // never raise it: touch devices use the on-screen keyboard instead.
+    if (window.visualViewport) {
+      const vv = window.visualViewport;
+      const onKeyboard = () => {
+        const lift = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        document.documentElement.style.setProperty('--lift', `${lift}px`);
+        this.refreshLayout();
+      };
+      vv.addEventListener('resize', onKeyboard);
+      vv.addEventListener('scroll', onKeyboard);
+    }
+    this.canvas.addEventListener('pointerdown', (e) => this.onPointer(e));
+    this.canvas.addEventListener('pointermove', (e) => this.onHover(e));
+
+    this.frame = this.frame.bind(this);
+    this.init();
+  }
+
+  async init() {
+    try {
+      // Build the 3D stage and fetch the word list at the same time.
+      const [stage, characters, rounds] = await Promise.all([Stage.create(this.canvas), api.characters(), api.rounds()]);
+      this.stage = stage;
+      this.particles = new Particles(stage.scene);
+      this.characters = characters.map((c) => ({ ...c, icon: PETS[c.id] ? PETS[c.id].icon : '🥚' }));
+      this.rounds = rounds;
+      this.spawnEggs();
+    } catch (err) {
+      console.error(err);
+      const [title, detail] = describeFailure(err);
+      this.ui.showError(title, detail);
+      return;
+    }
+
+    this.stage.onContextLost = () => {
+      speech.stop();
+      this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
+    };
+    this.setSound(this.save ? this.save.sound !== false : true);
+    this.ui.hideLoading();
+    this.showTitle();
+    this.ready = true;
+    requestAnimationFrame(this.frame);
+  }
+
+  // ---- main loop ---------------------------------------------------------
+
+  frame(now) {
+    // Clamp long gaps (a background tab, a slow device) so animations stay
+    // smooth instead of jumping.
+    const dt = Math.min(Math.max((now - this.lastFrame) / 1000, 0), 0.25);
+    this.lastFrame = now;
+    this.time += dt;
+    this.adaptQuality(dt);
+
+    if (this.state === 'playing') this.tickStats(dt);
+    for (const egg of Object.values(this.eggs)) egg.update(dt);
+    if (this.pet) this.pet.update(dt);
+    this.particles.update(dt);
+    this.stage.frame(dt, this.time);
+
+    if (this.pet && !this.ui.el.bubble.hidden) {
+      const p = this.stage.project(this.pet.bubbleAnchor());
+      this.ui.placeBubble(p.x, p.y - 12);
+    }
+
+    const care = this.state === 'playing' && !!this.pet && !this.pet.busy;
+    if (care !== this.careEnabled) {
+      this.careEnabled = care;
+      this.ui.setCareEnabled(care);
+    }
+
+    requestAnimationFrame(this.frame);
+  }
+
+  /** Drops render quality a step when the device cannot keep up. */
+  adaptQuality(dt) {
+    this.frameAvg += (dt - this.frameAvg) * 0.05;
+    this.qualityTimer += dt;
+    if (this.qualityTimer > 3 && this.frameAvg > 0.04 && this.stage.quality < 2) {
+      this.stage.setQuality(this.stage.quality + 1);
+      this.qualityTimer = 0;
+      this.frameAvg = 1 / 60;
+    }
+  }
+
+  /** Re-centres the pet in whatever space the visible UI leaves free. */
+  refreshLayout() {
+    if (!this.stage) return;
+    cancelAnimationFrame(this.layoutFrame);
+    this.layoutFrame = requestAnimationFrame(() => this.stage.setInsets(this.ui.insets()));
+  }
+
+  // ---- title and hatching ------------------------------------------------
+
+  spawnEggs() {
+    this.characters.forEach((c, i) => {
+      if (PETS[c.id]) this.eggs[c.id] = new Egg(PETS[c.id].egg, this.stage.world, i * 1.7);
+    });
+    this.layoutEggs();
+  }
+
+  /** Lines the eggs up in a row: smaller and closer together on phones. */
+  layoutEggs() {
+    const ids = Object.keys(this.eggs);
+    const narrow = window.innerWidth / window.innerHeight < 0.8;
+    const size = narrow ? 0.8 : 1;
+    const spacing = EGG_SPACING * size + (narrow ? 0.05 : 0);
+    ids.forEach((id, i) => {
+      const egg = this.eggs[id];
+      egg.setSize(size);
+      egg.place((i - (ids.length - 1) / 2) * spacing, 0.3);
+    });
+    if (narrow) this.stage.setSubject({ width: 5.3, height: 3.4, targetY: 1.05 });
+    else this.stage.setSubject({ width: 6.8, height: 3.1, targetY: 0.95 });
+  }
+
+  /**
+   * Frames the pet with room to jump. On phones and narrow windows the
+   * screen is scarce, so the pet is drawn larger and may touch the status
+   * bar at the very top of a jump.
+   */
+  framePet() {
+    const info = PETS[this.character.id];
+    const tight = document.body.classList.contains('compact');
+    this.stage.setSubject({ width: 4.4, height: info.height * (tight ? 0.82 : 1), targetY: info.targetY });
+  }
+
+  showTitle() {
+    this.state = 'title';
+    this.layoutEggs();
+    this.ui.showTitle(this.characters, this.save);
+    this.refreshLayout();
+  }
+
+  async chooseEgg(id) {
+    if (this.state !== 'title' || !this.eggs[id]) return;
+    this.state = 'hatching';
+    sfx.unlock();
+    sfx.pop();
+    const egg = this.eggs[id];
+    this.character = this.characters.find((c) => c.id === id);
+
+    this.ui.hideTitle();
+    this.framePet();
+    for (const other of Object.values(this.eggs)) {
+      if (other !== egg) other.vanish();
+    }
+    await egg.slideTo(0, 0.55);
+    await egg.hatch();
+
+    this.pet = new Pet(PETS[id].build, this.particles, this.stage.world);
+    this.pet.place(0, 0, 0.3);
+    this.pet.appear();
+    this.ui.say(`${this.character.defaultName} hatched! 🎉`, 2600);
+    await sleep(650);
+    this.state = 'naming';
+    this.ui.showNaming(this.character);
+    this.refreshLayout();
+  }
+
+  named(name) {
+    if (this.state !== 'naming') return;
+    sfx.unlock();
+    sfx.click();
+    this.petName = (name || '').trim().slice(0, 12) || this.character.defaultName;
+    this.ui.hideNaming();
+    this.beginGame();
+  }
+
+  /** Starts (or restarts) a run of rounds with the current pet. */
+  beginGame() {
+    this.results = [];
+    this.stars = 0;
+    this.treats = 0;
+    this.stats = { fullness: 80, happiness: 80, energy: 80 };
+    this.warned = {};
+    this.state = 'playing';
+    this.ui.hideEnd();
+    this.ui.showGame({ name: this.petName, icon: this.character.icon, color: this.character.color });
+    this.framePet();
+    this.refreshHud();
+    this.refreshLayout();
+    this.startRound(0);
+  }
+
+  /** Resumes a saved run without hatching again. */
+  continueGame() {
+    const save = this.save;
+    if (this.state !== 'title' || !save) return;
+    sfx.unlock();
+    sfx.click();
+    this.character = this.characters.find((c) => c.id === save.character);
+    this.petName = save.petName || this.character.defaultName;
+    this.results = save.results.slice(0, this.rounds.length);
+    this.stars = this.results.reduce((sum, r) => sum + (r ? r.stars : 0), 0);
+    this.treats = Number.isFinite(save.treats) ? save.treats : 0;
+    this.stats = { ...this.stats, ...(save.stats || {}) };
+
+    this.ui.hideTitle();
+    for (const egg of Object.values(this.eggs)) egg.vanish();
+    this.pet = new Pet(PETS[save.character].build, this.particles, this.stage.world);
+    this.pet.place(0, 0, 0.3);
+    this.state = 'playing';
+    this.ui.showGame({ name: this.petName, icon: this.character.icon, color: this.character.color });
+    this.framePet();
+    this.refreshHud();
+    this.refreshLayout();
+    this.startRound(this.results.length);
+  }
+
+  // ---- rounds ------------------------------------------------------------
+
+  async startRound(index) {
+    const round = this.rounds[index];
+    const token = ++this.roundToken;
+    this.roundIndex = index;
+    this.attempt = 1;
+    this.phase = 'input';
+    this.ui.setRound(index, this.rounds.length, round);
+    this.ui.setDots(this.results, this.rounds.length, index);
+    this.saveProgress();
+    this.refreshLayout();
+
+    // Let the pet finish any celebration before it starts "talking".
+    for (let i = 0; this.pet && this.pet.busy && i < 60; i++) await sleep(100);
+    if (token !== this.roundToken || this.phase !== 'input') return; // the player already moved on
+
+    this.speakRound(round);
+    this.ui.focusFirstEmpty();
+  }
+
+  roundMeta() {
+    return api.metaForRoundIndex(this.roundIndex);
+  }
+
+  speakRound(round) {
+    const meta = this.roundMeta();
+    const word = wordOf(round);
+    speech.say([
+      { text: word, rate: 0.72, audioUrl: staticAudioUrl('w', meta.wordId) },
+      { pause: 300 },
+      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId) },
+    ]);
+  }
+
+  hearWord() {
+    if (this.state !== 'playing') return;
+    const round = this.rounds[this.roundIndex];
+    const meta = this.roundMeta();
+    speech.say([{ text: wordOf(round), rate: 0.7, audioUrl: staticAudioUrl('w', meta.wordId) }]);
+  }
+
+  hearSentence() {
+    if (this.state !== 'playing') return;
+    const round = this.rounds[this.roundIndex];
+    const meta = this.roundMeta();
+    speech.say([
+      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId) },
+    ]);
+  }
+
+  showHint() {
+    if (this.state !== 'playing') return;
+    sfx.click();
+    this.ui.showHint(true);
+  }
+
+  async check() {
+    if (this.state !== 'playing' || this.phase !== 'input' || this.checking) return;
+    sfx.unlock();
+    const letters = this.ui.answer();
+    if (letters.some((l) => !l)) {
+      this.ui.flagEmpty();
+      this.ui.setFeedback('Fill in every box first.', 'info');
+      sfx.click();
+      return;
+    }
+
+    this.checking = true;
+    const round = this.rounds[this.roundIndex];
+    const token = this.roundToken;
+    let res;
+    try {
+      res = await api.check(round.id, letters.join(''), this.attempt);
+    } catch (err) {
+      console.error(err);
+      this.checking = false;
+      this.ui.setFeedback('Something went wrong. Please try again.', 'bad');
+      return;
+    }
+    if (token !== this.roundToken) return; // the player moved on meanwhile
+    this.checking = false;
+    try {
+      this.handleResult(round, res);
+    } catch (err) {
+      console.error(err);
+      this.ui.setFeedback('Something went wrong. Please try again.', 'bad');
+    }
+  }
+
+  handleResult(round, res) {
+    const word = wordOf(round);
+    const last = this.roundIndex === this.rounds.length - 1;
+
+    if (res.correct) {
+      const stars = res.attempt === 1 ? 3 : 2;
+      this.completeRound({ word, sentence: round.sentence, stars, attempts: res.attempt });
+      this.phase = 'correct';
+      this.ui.showAnswer(word);
+      this.ui.setPhase(last ? 'last' : 'correct');
+      this.ui.setFeedback(stars === 3 ? `Spot on! The word is "${word}".` : `Well done! The word is "${word}".`, 'good');
+      sfx.correct();
+      this.treats++;
+      this.stats.happiness = clampStat(this.stats.happiness + 10);
+      this.stats.fullness = clampStat(this.stats.fullness + 6);
+
+      const streak = this.streak();
+      this.pet.happy(streak >= 3);
+      this.ui.say(pick(['Yay! 🎉', 'Great job! 🌟', 'You did it! 🎈', 'So clever! 🧠']), 2200);
+      speech.say([{ text: stars === 3 ? 'Spot on!' : 'Well done!', rate: 0.95 }, { pause: 150 }, { text: word, rate: 0.72 }]);
+      if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
+    } else if (res.revealed) {
+      this.completeRound({ word, sentence: round.sentence, stars: 1, attempts: res.attempt, missed: true });
+      this.phase = 'revealed';
+      this.ui.showAnswer(word, { missed: true });
+      this.ui.setPhase(last ? 'last' : 'correct');
+      this.ui.setFeedback(`The word is "${word}". Keep practising!`, 'info');
+      sfx.wrong();
+      this.stats.happiness = clampStat(this.stats.happiness - 4);
+      this.pet.sad();
+      this.ui.say("I'll try harder next time! 💪", 2600);
+      speech.say([{ text: 'The word is', rate: 0.9 }, { pause: 120 }, { text: word, rate: 0.7 }]);
+      if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
+    } else {
+      this.attempt = res.attempt + 1;
+      this.ui.markWrong(res.wrongIndexes);
+      this.ui.showHint(true);
+      const kept = this.ui.answer().length - res.wrongIndexes.length;
+      this.ui.setFeedback(kept > 0 ? 'Not quite. The green letters are right. Try again!' : 'Not quite. Listen again and try once more!', 'bad');
+      sfx.wrong();
+      this.stats.happiness = clampStat(this.stats.happiness - 4);
+      this.pet.sad();
+      this.ui.say(pick(['Almost! Try again 💪', 'Oops! Listen again 👂', 'So close! 🌈']), 2400);
+    }
+
+    this.refreshHud();
+    this.saveProgress();
+  }
+
+  completeRound(record) {
+    this.results[this.roundIndex] = { id: this.rounds[this.roundIndex].id, ...record };
+    this.stars = this.results.reduce((sum, r) => sum + (r ? r.stars : 0), 0);
+    this.ui.setDots(this.results, this.rounds.length, this.roundIndex);
+  }
+
+  /** How many rounds in a row were answered correctly first try. */
+  streak() {
+    let n = 0;
+    for (let i = this.results.length - 1; i >= 0 && this.results[i] && this.results[i].stars === 3; i--) n++;
+    return n;
+  }
+
+  next() {
+    if (this.state !== 'playing' || this.phase === 'input') return;
+    sfx.click();
+    if (this.roundIndex + 1 >= this.rounds.length) this.finish();
+    else this.startRound(this.roundIndex + 1);
+  }
+
+  finish() {
+    this.state = 'finished';
+    this.ui.hideGame();
+    const max = this.rounds.length * 3;
+    const ratio = this.stars / max;
+    const title = ratio >= 0.9 ? 'Amazing!' : ratio >= 0.7 ? 'Great work!' : ratio >= 0.4 ? 'Good effort!' : 'Keep going!';
+    const review = this.results.filter((r) => r && r.stars < 3);
+    this.ui.showEnd({ title, stars: this.stars, max, review });
+    this.refreshLayout();
+    sfx.fanfare();
+    this.pet.celebrate();
+    speech.say([{ text: `${title} You earned ${this.stars} stars.`, rate: 0.92 }]);
+    this.saveProgress();
+  }
+
+  again() {
+    if (this.state !== 'finished') return;
+    sfx.click();
+    this.beginGame();
+  }
+
+  newPet() {
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      /* ignore */
+    }
+    window.location.reload();
+  }
+
+  // ---- pet care ----------------------------------------------------------
+
+  canAct() {
+    return this.state === 'playing' && this.pet && !this.pet.busy;
+  }
+
+  async feed() {
+    if (!this.canAct()) return;
+    sfx.click();
+    if (this.treats < 1) {
+      this.ui.say('No treats yet. Spell a word correctly to earn one! 🍪', 3000);
+      return;
+    }
+    if (this.stats.fullness > 92) {
+      this.ui.say("I'm full, thank you! 😋", 2200);
+      return;
+    }
+    this.treats--;
+    this.stats.fullness = clampStat(this.stats.fullness + 30);
+    this.stats.happiness = clampStat(this.stats.happiness + 5);
+    this.refreshHud();
+    this.saveProgress();
+    this.ui.say('Yum! 🍎', 2000);
+    await this.pet.eat();
+  }
+
+  async play() {
+    if (!this.canAct()) return;
+    sfx.click();
+    if (this.stats.energy < 20) {
+      this.ui.say('Too sleepy to play. Let me rest first 💤', 2800);
+      return;
+    }
+    this.stats.energy = clampStat(this.stats.energy - 18);
+    this.stats.happiness = clampStat(this.stats.happiness + 25);
+    this.refreshHud();
+    this.saveProgress();
+    this.ui.say('Woohoo! ⚽', 2000);
+    await this.pet.play();
+  }
+
+  async rest() {
+    if (!this.canAct()) return;
+    sfx.click();
+    if (this.stats.energy > 92) {
+      this.ui.say("I'm wide awake! ⚡", 2200);
+      return;
+    }
+    this.stats.energy = clampStat(this.stats.energy + 40);
+    this.refreshHud();
+    this.saveProgress();
+    this.ui.say('Zzz… 💤', 3000);
+    await this.pet.nap();
+  }
+
+  tickStats(dt) {
+    for (const key of STATS) this.stats[key] = clampStat(this.stats[key] - DECAY[key] * dt);
+    const min = Math.min(...STATS.map((k) => this.stats[k]));
+    const low = min < 25;
+
+    if (this.pet) {
+      this.pet.mood = low ? 'low' : 'normal';
+      if (!this.pet.busy && !this.pet.talking) this.pet.setFace(low ? 'sad' : 'open', low ? 'frown' : 'smile');
+    }
+
+    const prompts = {
+      fullness: "I'm hungry! 🍎",
+      happiness: "I'm bored. Let's play! ⚽",
+      energy: "I'm sleepy 💤",
+    };
+    for (const key of STATS) {
+      if (this.stats[key] < LOW && !this.warned[key]) {
+        this.warned[key] = true;
+        this.ui.say(prompts[key], 3200);
+      } else if (this.stats[key] > 45) {
+        this.warned[key] = false;
+      }
+    }
+
+    this.hudTimer += dt;
+    if (this.hudTimer > 0.5) {
+      this.hudTimer = 0;
+      this.refreshHud();
+    }
+  }
+
+  refreshHud() {
+    this.ui.setStats(this.stats);
+    this.ui.setCounts(this.treats, this.stars);
+  }
+
+  // ---- pointer -----------------------------------------------------------
+
+  eggAt(x, y) {
+    for (const [id, egg] of Object.entries(this.eggs)) {
+      if (egg.group.visible && this.stage.hits(x, y, [egg.group])) return id;
+    }
+    return null;
+  }
+
+  onPointer(e) {
+    sfx.unlock();
+    if (this.state === 'title') {
+      const id = this.eggAt(e.clientX, e.clientY);
+      if (id) this.chooseEgg(id);
+      return;
+    }
+    if (this.pet && this.state !== 'hatching' && this.stage.hits(e.clientX, e.clientY, [this.pet.root])) this.pat();
+  }
+
+  onHover(e) {
+    let pointer = false;
+    if (this.state === 'title') pointer = !!this.eggAt(e.clientX, e.clientY);
+    else if (this.pet && this.state !== 'hatching') pointer = this.stage.hits(e.clientX, e.clientY, [this.pet.root]);
+    this.canvas.style.cursor = pointer ? 'pointer' : 'default';
+  }
+
+  pat() {
+    const now = performance.now();
+    if (this.pet.busy || now - this.lastPat < 1200) return;
+    this.lastPat = now;
+    sfx.pop();
+    this.stats.happiness = clampStat(this.stats.happiness + 3);
+    this.ui.say(pick(['Hehe! 💕', 'That tickles! ✨', 'Hello! 🐾']), 1600);
+    this.pet.pat();
+  }
+
+  // ---- settings and saving -----------------------------------------------
+
+  setSound(on) {
+    this.sound = on;
+    speech.setEnabled(on);
+    sfx.enabled = on;
+    this.ui.setSound(on);
+  }
+
+  toggleSound() {
+    this.setSound(!this.sound);
+    this.saveProgress();
+  }
+
+  saveProgress() {
+    if (!this.character || this.state === 'loading' || this.state === 'title') return;
+    const data = {
+      v: 1,
+      character: this.character.id,
+      petName: this.petName,
+      index: this.results.length,
+      total: this.rounds.length,
+      results: this.results,
+      stats: this.stats,
+      treats: this.treats,
+      sound: this.sound,
+    };
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      /* storage may be unavailable (private mode); the game still works */
+    }
+  }
+}
+
+// Start the game. If even the set-up throws, say so on the loading screen
+// instead of leaving it there.
+try {
+  window.game = new Game();
+} catch (err) {
+  console.error(err);
+  const [title, detail] = describeFailure(err);
+  showStartError(title, detail);
+}

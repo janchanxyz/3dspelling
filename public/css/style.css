@@ -1,0 +1,1208 @@
+/* Spell-a-Pet styles: big rounded shapes, chunky buttons, bright pastels. */
+
+:root {
+  --accent: #ff8a5c; /* set per pet at run time */
+  --accent-dark: #e06a3d;
+  --primary: #ff8a5c;
+  --primary-dark: #e06a3d;
+  --ink: #2d2a4a;
+  --ink-soft: #6b6a8a;
+  --card: #ffffff;
+  --blue: #4f9bd9;
+  --green: #45c26a;
+  --red: #ff6b81;
+  --amber: #ffc145;
+  --line: #d9def5;
+  --shadow: 0 6px 0 rgba(40, 60, 110, 0.12), 0 18px 40px rgba(30, 60, 120, 0.2);
+  --font: 'Fredoka', 'Baloo 2', 'Nunito', 'Quicksand', ui-rounded, 'SF Pro Rounded', 'Hiragino Maru Gothic ProN',
+    'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c6e9ff;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* A fixed body cannot be scrolled by the phone's keyboard or by a swipe. */
+body {
+  position: fixed;
+  inset: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+.loading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(440px, 90vw);
+  padding: 18px 22px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  font-weight: 800;
+  font-size: 18px;
+  text-align: center;
+}
+
+.loading--error strong {
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.loading span {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+/* ---- buttons ---------------------------------------------------------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #fff;
+  background: var(--primary);
+  box-shadow: 0 5px 0 var(--primary-dark);
+  cursor: pointer;
+  transition: transform 0.08s, box-shadow 0.08s, filter 0.15s;
+}
+
+.btn:hover {
+  filter: brightness(1.06);
+}
+
+.btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 var(--primary-dark);
+}
+
+.btn:focus-visible,
+.egg-btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-small {
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--ink);
+  background: #eef1ff;
+  box-shadow: 0 4px 0 #cdd4f3;
+}
+
+.btn-blue {
+  color: #1c5a94;
+  background: #e3f2ff;
+  box-shadow: 0 4px 0 #a9d3f5;
+}
+
+.btn-yellow {
+  color: #7a5a00;
+  background: #fff3c9;
+  box-shadow: 0 4px 0 #f2cf6b;
+}
+
+.btn-ghost {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 5px 0 rgba(40, 80, 130, 0.25);
+}
+
+.btn.speaking {
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+/* ---- screens ---------------------------------------------------------- */
+
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(12px, 3vw, 32px);
+  pointer-events: none;
+}
+
+.screen > * {
+  pointer-events: auto;
+}
+
+.card {
+  padding: 22px 24px;
+  border-radius: 26px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.screen--title {
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+}
+
+.title-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo {
+  margin: 0;
+  font-size: clamp(46px, 9vw, 104px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 1px;
+  color: #fff;
+  text-shadow: 0 4px 0 #2f7fd1, 0 10px 22px rgba(0, 60, 120, 0.35);
+}
+
+.logo span {
+  color: #ffe066;
+}
+
+.tagline,
+.pick {
+  display: inline-block;
+  margin: 0;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  color: #1f4f86;
+  font-weight: 800;
+}
+
+.tagline {
+  font-size: clamp(15px, 2.1vw, 23px);
+}
+
+.title-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.pick {
+  font-size: clamp(14px, 1.8vw, 19px);
+}
+
+.egg-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: clamp(8px, 1.4vw, 16px);
+}
+
+.egg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: clamp(92px, 13vw, 150px);
+  padding: 10px 8px 12px;
+  border: 3px solid #fff;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 6px 0 rgba(40, 80, 130, 0.25);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.egg-btn:hover,
+.egg-btn:focus-visible {
+  transform: translateY(-4px);
+  border-color: var(--pet, var(--accent));
+}
+
+.egg-emoji {
+  font-size: clamp(30px, 4.6vw, 48px);
+  line-height: 1.15;
+}
+
+.egg-name {
+  font-size: clamp(15px, 1.9vw, 20px);
+  font-weight: 900;
+}
+
+.egg-tag {
+  font-size: clamp(10px, 1.1vw, 13px);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.screen--naming {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.name-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, 92vw);
+  text-align: center;
+}
+
+.name-card h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 900;
+}
+
+.name-card label {
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.name-card input {
+  padding: 10px 14px;
+  border: 3px solid var(--line);
+  border-radius: 16px;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--ink);
+  outline: none;
+}
+
+.name-card input:focus {
+  border-color: var(--accent);
+}
+
+/* ---- pet status (HUD) ------------------------------------------------- */
+
+.hud {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 320px;
+  padding: 12px 14px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow);
+}
+
+.hud-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pet-icon {
+  font-size: 32px;
+  line-height: 1;
+}
+
+.hud-id {
+  flex: 1;
+  min-width: 0;
+}
+
+.pet-name {
+  font-size: 19px;
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f1f4ff;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: #f1f4ff;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.meters {
+  display: grid;
+  gap: 6px;
+}
+
+.meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meter-icon {
+  width: 22px;
+  font-size: 18px;
+  text-align: center;
+}
+
+.bar {
+  flex: 1;
+  height: 14px;
+  border-radius: 999px;
+  background: #e8ecfb;
+  overflow: hidden;
+}
+
+.bar i {
+  display: block;
+  width: 50%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+  transition: width 0.4s, background-color 0.4s;
+}
+
+.meter.low .bar i {
+  background: var(--red);
+}
+
+.care {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+/* ---- spelling panel --------------------------------------------------- */
+
+.panel {
+  position: fixed;
+  top: 50%;
+  right: 24px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, 42vw);
+  padding: 20px 22px 22px;
+  border-radius: 26px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transform: translateY(-50%);
+}
+
+.panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.round {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink-soft);
+}
+
+.round b {
+  font-size: 20px;
+  color: var(--ink);
+}
+
+.dots {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 3px;
+}
+
+.dot {
+  height: 10px;
+  border-radius: 999px;
+  background: #e8ecfb;
+}
+
+.dot.current {
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.dot.s3 {
+  background: var(--amber);
+}
+
+.dot.s2 {
+  background: #ffd98a;
+}
+
+.dot.s1 {
+  background: #b9c3ee;
+}
+
+.word {
+  --n: 6;
+  --gap: clamp(4px, 0.8vw, 8px);
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--gap);
+  padding: 4px 0;
+}
+
+.tile {
+  flex: 0 1 calc((100% - (var(--n) - 1) * var(--gap)) / var(--n));
+  max-width: 56px;
+  min-width: 24px;
+  aspect-ratio: 0.88;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  font-size: clamp(20px, 3.4vw, 34px);
+  font-size: min(34px, calc(62cqw / var(--n)));
+  font-weight: 900;
+  line-height: 1;
+  text-transform: lowercase;
+}
+
+.tile.given {
+  border: 3px solid var(--line);
+  background: #eef1ff;
+  color: #8791b8;
+}
+
+.tile.blank input {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 3px dashed #9db4ff;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 900;
+  text-align: center;
+  text-transform: lowercase;
+  caret-color: var(--accent);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.2s;
+}
+
+.tile.blank input:focus {
+  border-style: solid;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.tile.blank input:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
+
+.tile.ok input {
+  border-style: solid;
+  border-color: var(--green);
+  background: #e9fbee;
+  color: #1c7a3c;
+}
+
+.tile.bad input {
+  border-style: solid;
+  border-color: var(--red);
+  background: #ffecef;
+  color: #b3203a;
+  animation: shake 0.4s;
+}
+
+.tile.shown input {
+  border-style: solid;
+  border-color: var(--amber);
+  background: #fff6da;
+  color: #7a5200;
+}
+
+.sentence {
+  margin: 0;
+  font-size: clamp(16px, 1.5vw, 19px);
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.sentence .keep {
+  white-space: nowrap;
+}
+
+.sentence .gap {
+  display: inline-block;
+  padding: 0 4px;
+  border-bottom: 3px solid currentColor;
+  color: var(--accent-dark);
+  font-weight: 900;
+  letter-spacing: 2px;
+}
+
+.sentence .answer {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #e9fbee;
+  color: #1c7a3c;
+  font-weight: 900;
+}
+
+.sentence .answer--missed {
+  background: #fff6da;
+  color: #7a5200;
+}
+
+.listen {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.hint {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #fff8dc;
+  color: #6b5200;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.feedback {
+  min-height: 1.4em;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.feedback--good {
+  color: #1c7a3c;
+}
+
+.feedback--bad {
+  color: #c2253f;
+}
+
+.feedback--info {
+  color: var(--ink-soft);
+}
+
+.submit {
+  display: flex;
+  justify-content: center;
+}
+
+.submit .btn {
+  min-width: 190px;
+  font-size: 20px;
+}
+
+/* ---- speech bubble ---------------------------------------------------- */
+
+.bubble {
+  position: fixed;
+  z-index: 4;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 4px 0 rgba(40, 60, 110, 0.15), 0 10px 24px rgba(30, 60, 120, 0.2);
+  font-size: 16px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+}
+
+.bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: #fff;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.bubble.pop {
+  animation: pop 0.25s ease-out;
+}
+
+/* ---- results ---------------------------------------------------------- */
+
+.screen--end {
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.end-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, 92vw);
+  max-height: 100%;
+  overflow: auto;
+  text-align: center;
+}
+
+.end-card h2 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 900;
+}
+
+.end-card h3 {
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: var(--ink-soft);
+}
+
+.end-score {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.end-stars {
+  font-size: 30px;
+  letter-spacing: 4px;
+}
+
+.review {
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.review li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 14px;
+  background: #f5f7ff;
+  font-weight: 800;
+  text-align: left;
+}
+
+.review li small {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+.review li button {
+  flex: none;
+  margin-left: auto;
+}
+
+.end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+/* ---- animation -------------------------------------------------------- */
+
+@keyframes cursor {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px rgba(79, 124, 255, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(79, 124, 255, 0.12);
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+  40%,
+  80% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes pop {
+  from {
+    transform: translate(-50%, -100%) scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -100%) scale(1);
+    opacity: 1;
+  }
+}
+
+/* ---- compact layout: status bar on top, panel as a bottom sheet -------- */
+/* Set on <body> by ui.js for narrow windows and for all touch devices.    */
+/* Everything here is tuned to leave as much of the screen as possible     */
+/* for the pet, which sits between the status bar and the panel.           */
+
+body.compact .hud {
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  width: auto;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-areas:
+    'icon name care sound'
+    'meters meters treats stars';
+  align-items: center;
+  gap: 4px 6px;
+  padding: 6px 10px;
+  border-radius: 20px;
+}
+
+/* The top row's children become grid items of the status bar itself. */
+body.compact .hud-top {
+  display: contents;
+}
+
+body.compact .pet-icon {
+  grid-area: icon;
+  font-size: 24px;
+}
+
+body.compact .hud-id {
+  grid-area: name;
+  min-width: 0;
+}
+
+body.compact .pet-name {
+  font-size: 16px;
+}
+
+body.compact .care {
+  grid-area: care;
+  display: flex;
+  gap: 4px;
+}
+
+body.compact .care .btn-small {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 16px;
+}
+
+body.compact #btnSound {
+  grid-area: sound;
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+
+body.compact .meters {
+  grid-area: meters;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+body.compact .meter {
+  gap: 3px;
+}
+
+body.compact .meter-icon {
+  width: auto;
+  font-size: 13px;
+}
+
+body.compact .bar {
+  height: 9px;
+}
+
+body.compact #treats {
+  grid-area: treats;
+}
+
+body.compact #stars {
+  grid-area: stars;
+}
+
+body.compact .pill {
+  padding: 2px 7px;
+  font-size: 13px;
+}
+
+body.compact .long {
+  display: none;
+}
+
+body.compact .panel {
+  top: auto;
+  right: auto;
+  bottom: calc(var(--keys, 0px) + var(--lift, 0px));
+  left: 50%;
+  width: min(100%, 720px);
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 24px 24px 0 0;
+  transform: translateX(-50%);
+}
+
+body.compact .panel-head {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+body.compact .round {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+body.compact .round b {
+  font-size: 16px;
+}
+
+body.compact .dots {
+  flex: 1;
+}
+
+body.compact .dot {
+  height: 8px;
+}
+
+body.compact .tile {
+  max-width: 46px;
+}
+
+body.compact .sentence {
+  font-size: 14.5px;
+  line-height: 1.3;
+}
+
+body.compact .listen {
+  gap: 6px;
+}
+
+body.compact .listen .btn-small {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+body.compact .hint {
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+body.compact .feedback {
+  min-height: 1.3em;
+  font-size: 15px;
+}
+
+body.compact .submit .btn {
+  min-width: 160px;
+  padding: 9px 20px;
+  font-size: 17px;
+}
+
+body.compact .screen--end {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+body.compact .egg-btn {
+  width: clamp(74px, 21vw, 120px);
+}
+
+body.compact .keys {
+  gap: 5px;
+  padding: 6px 5px calc(6px + env(safe-area-inset-bottom));
+}
+
+body.compact .key,
+body.compact .keys-action {
+  height: 40px;
+}
+
+body.compact .key {
+  font-size: 19px;
+}
+
+/* With the on-screen keyboard the action key lives on the keyboard itself. */
+body.touch-keys .submit {
+  display: none;
+}
+
+/* The pet's name is typed on the phone's own keyboard: keep the card above it. */
+body.touch-keys .screen--naming {
+  padding-bottom: calc(clamp(12px, 3vw, 32px) + var(--lift, 0px));
+}
+
+/* The box the next key press goes into. Blue, so it never looks like the
+   red "wrong" or green "right" states. */
+.tile.blank.selected input {
+  border-style: solid;
+  border-color: #4f7cff;
+  box-shadow: 0 0 0 4px rgba(79, 124, 255, 0.28);
+  animation: cursor 1.1s ease-in-out infinite;
+}
+
+/* ---- on-screen keyboard (touch devices) -------------------------------- */
+
+.keys {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: #e6eafc;
+  box-shadow: 0 -6px 24px rgba(30, 60, 120, 0.18);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.keys-row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+
+/* Stagger the rows like a real keyboard. */
+.keys-row:nth-child(2) {
+  padding: 0 16px;
+}
+
+.keys-row:nth-child(3) {
+  padding: 0 0 0 30px;
+}
+
+.key {
+  flex: 1 1 0;
+  max-width: 52px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 0 #c3cbea;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  text-transform: lowercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.key:active {
+  transform: translateY(2px);
+  box-shadow: none;
+  background: #dbe3ff;
+}
+
+.key--wide {
+  flex: 1.6 1 0;
+  max-width: 76px;
+  background: #d5dcf7;
+  box-shadow: 0 2px 0 #b3bde6;
+}
+
+.keys-action {
+  flex: 1 1 100%;
+  max-width: 340px;
+  height: 46px;
+  margin: 0 auto;
+  font-size: 18px;
+}
+
+/* ---- short screens (small phones): squeeze the panel and the keys ------ */
+
+body.compact.short .dots {
+  display: none;
+}
+
+body.compact.short .tile {
+  max-width: 42px;
+}
+
+body.compact.short .key,
+body.compact.short .keys-action {
+  height: 36px;
+}
+
+/* ---- phones held sideways with the on-screen keyboard ------------------- */
+/* The panel and the keys share the right half; the pet gets the left. */
+
+body.compact.landscape .panel {
+  top: 0;
+  right: 0;
+  bottom: calc(var(--keys, 0px) + var(--lift, 0px));
+  left: auto;
+  width: min(56vw, 520px);
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 26px 0 0 0;
+  transform: none;
+  overflow-y: auto;
+}
+
+body.compact.landscape .keys {
+  right: 0;
+  left: auto;
+  width: min(56vw, 520px);
+  max-width: none;
+  margin: 0;
+  padding-bottom: 8px;
+  border-radius: 22px 0 0 0;
+}
+
+body.compact.landscape .key,
+body.compact.landscape .keys-action {
+  height: 38px;
+}
+
+body.compact.landscape .hud {
+  right: auto;
+  width: min(40vw, 320px);
+}
+
+body.compact.landscape .sentence {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+body.compact.landscape .tile {
+  max-width: 42px;
+}
+
+/* Short landscape screens (phones held sideways). */
+@media (max-height: 520px) and (min-width: 861px) {
+  .hud {
+    top: 8px;
+    left: 8px;
+    width: 240px;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .panel {
+    right: 8px;
+    gap: 6px;
+    width: min(400px, 46vw);
+    padding: 12px 14px;
+  }
+
+  .tile {
+    max-width: 42px;
+  }
+
+  .hint {
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+
+  .feedback {
+    font-size: 15px;
+  }
+
+  .logo {
+    font-size: clamp(34px, 12vh, 64px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot.current,
+  .btn.speaking,
+  .bubble.pop,
+  .tile.blank.selected input {
+    animation: none;
+  }
+}

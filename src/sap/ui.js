@@ -1,0 +1,749 @@
+// Everything that lives in the DOM: screens, the pet status bar, the spelling
+// panel and the pet's speech bubble. The 3D side of the game calls into this
+// class; it calls back through the `handlers` object for user actions.
+
+const $ = (selector) => document.querySelector(selector);
+
+const STAR_TITLES = { 3: 'Correct first try', 2: 'Correct second try', 1: 'Revealed' };
+
+/**
+ * True on phones and tablets, where the on-screen keyboard replaces the
+ * device's own keyboard (which would cover the word and shove the page
+ * around). Add ?keys=1 or ?keys=0 to the address to force either mode.
+ */
+function wantsOnScreenKeys() {
+  const forced = new URLSearchParams(window.location.search).get('keys');
+  if (forced === '1') return true;
+  if (forced === '0') return false;
+  if (!window.matchMedia) return false;
+  const mq = window.matchMedia.bind(window);
+  // Touch is the main way of using the device (phones, tablets, even with a
+  // mouse or trackpad attached), or it is the only pointer there is.
+  return mq('(pointer: coarse)').matches || (mq('(any-pointer: coarse)').matches && !mq('(any-pointer: fine)').matches);
+}
+
+export class UI {
+  constructor(handlers) {
+    this.h = handlers;
+    this.el = {
+      loading: $('#loading'),
+      title: $('#title'),
+      titleHead: $('.title-head'),
+      titleFoot: $('.title-foot'),
+      eggChoices: $('#eggChoices'),
+      btnContinue: $('#btnContinue'),
+      naming: $('#naming'),
+      nameCard: $('.name-card'),
+      nameForm: $('#nameForm'),
+      nameTitle: $('#nameTitle'),
+      nameInput: $('#petNameInput'),
+      hud: $('#hud'),
+      petIcon: $('#petIcon'),
+      petName: $('#petName'),
+      treats: $('#treats'),
+      stars: $('#stars'),
+      btnSound: $('#btnSound'),
+      btnFeed: $('#btnFeed'),
+      btnPlay: $('#btnPlay'),
+      btnRest: $('#btnRest'),
+      panel: $('#panel'),
+      roundNo: $('#roundNo'),
+      roundTotal: $('#roundTotal'),
+      dots: $('#dots'),
+      word: $('#word'),
+      sentence: $('#sentence'),
+      btnWord: $('#btnWord'),
+      btnSentence: $('#btnSentence'),
+      btnHint: $('#btnHint'),
+      hint: $('#hint'),
+      feedback: $('#feedback'),
+      btnCheck: $('#btnCheck'),
+      btnNext: $('#btnNext'),
+      keys: $('#keys'),
+      bubble: $('#bubble'),
+      end: $('#end'),
+      endCard: $('.end-card'),
+      endTitle: $('#endTitle'),
+      endScore: $('#endScore'),
+      endStars: $('#endStars'),
+      reviewBox: $('#reviewBox'),
+      reviewList: $('#reviewList'),
+      btnAgain: $('#btnAgain'),
+      btnNewPet: $('#btnNewPet'),
+    };
+    this.inputs = [];
+    this.bubbleTimer = 0;
+    this.anchor = { x: 0, y: 0 };
+    this.topLimit = 0; // bottom of the status bar, for the speech bubble
+
+    // Touch devices type on the on-screen keyboard; the letter boxes are then
+    // read-only and "selected" instead of focused, so the phone's keyboard
+    // never opens and the page cannot be scrolled.
+    this.touchMode = wantsOnScreenKeys();
+    this.selected = 0;
+    this.userMoved = false; // true once the player has picked a box themselves
+    this.phase = 'input';
+    this.isLast = false;
+    document.body.classList.toggle('touch-keys', this.touchMode);
+    this.buildKeys();
+    this.applyLayout();
+
+    this.bind();
+  }
+
+  bind() {
+    const { el, h } = this;
+
+    el.eggChoices.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-id]');
+      if (btn) h.onChooseEgg(btn.dataset.id);
+    });
+    el.btnContinue.addEventListener('click', () => h.onContinue());
+    el.nameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      h.onNamed(el.nameInput.value);
+    });
+
+    el.btnWord.addEventListener('click', () => h.onHearWord());
+    el.btnSentence.addEventListener('click', () => h.onHearSentence());
+    el.btnHint.addEventListener('click', () => h.onHint());
+    el.btnCheck.addEventListener('click', () => h.onCheck());
+    el.btnNext.addEventListener('click', () => h.onNext());
+
+    el.btnFeed.addEventListener('click', () => h.onFeed());
+    el.btnPlay.addEventListener('click', () => h.onPlay());
+    el.btnRest.addEventListener('click', () => h.onRest());
+    el.btnSound.addEventListener('click', () => h.onToggleSound());
+
+    el.btnAgain.addEventListener('click', () => h.onAgain());
+    el.btnNewPet.addEventListener('click', () => h.onNewPet());
+
+    el.word.addEventListener('input', (e) => this.onInput(e));
+    el.word.addEventListener('keydown', (e) => this.onKeydown(e));
+    el.word.addEventListener('focusin', (e) => {
+      if (!e.target.matches('input')) return;
+      if (this.touchMode) e.target.blur();
+      else e.target.select();
+    });
+    el.word.addEventListener('paste', (e) => this.onPaste(e));
+
+    // Touch mode: a tap selects a letter box. Focus and scrolling are
+    // suppressed in every way a browser might try to start them.
+    const noFocus = (e) => {
+      if (this.touchMode) e.preventDefault();
+    };
+    el.word.addEventListener('mousedown', noFocus);
+    el.word.addEventListener('touchstart', noFocus, { passive: false });
+    el.word.addEventListener('pointerdown', (e) => {
+      if (!this.touchMode || this.phase !== 'input') return;
+      const tile = e.target.closest('.tile.blank');
+      if (!tile) return;
+      e.preventDefault();
+      this.selectBlank(this.inputs.indexOf(tile.firstElementChild), true);
+    });
+
+    // Enter checks or moves on, unless the user is on a button (where Enter
+    // already means "click me").
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.repeat) return;
+      const tag = e.target.tagName;
+      if (tag === 'BUTTON' || (tag === 'INPUT' && !e.target.closest('#word'))) return;
+      e.preventDefault();
+      h.onEnter();
+    });
+
+    window.addEventListener('resize', () => this.applyLayout());
+  }
+
+  // ---- layout ------------------------------------------------------------
+
+  /**
+   * Chooses the page layout: the compact one for narrow windows and all
+   * touch devices, plus a sideways variant for phones held in landscape.
+   */
+  applyLayout() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const compact = w <= 860 || this.touchMode;
+    const landscape = this.touchMode && w > h * 1.25 && h < 540;
+    document.body.classList.toggle('compact', compact);
+    document.body.classList.toggle('landscape', landscape);
+    document.body.classList.toggle('short', compact && h < 700);
+    // Reserve the height of the on-screen keyboard below the panel.
+    const keys = this.touchMode && !this.el.keys.hidden ? this.el.keys.offsetHeight : 0;
+    document.documentElement.style.setProperty('--keys', `${keys}px`);
+  }
+
+  // ---- on-screen keyboard ------------------------------------------------
+
+  buildKeys() {
+    const { keys } = this.el;
+    const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+    const makeKey = (label, key, className = 'key') => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = className;
+      b.dataset.key = key;
+      b.textContent = label;
+      return b;
+    };
+
+    rows.forEach((letters, r) => {
+      const row = document.createElement('div');
+      row.className = 'keys-row';
+      for (const ch of letters) row.append(makeKey(ch, ch));
+      if (r === rows.length - 1) {
+        const back = makeKey('⌫', 'Backspace', 'key key--wide');
+        back.setAttribute('aria-label', 'Backspace');
+        row.append(back);
+      }
+      keys.append(row);
+    });
+
+    const last = document.createElement('div');
+    last.className = 'keys-row';
+    this.keyAction = makeKey('Check ✓', 'Action', 'btn btn-primary keys-action');
+    last.append(this.keyAction);
+    keys.append(last);
+
+    keys.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.key === 'Action') this.h.onEnter();
+      else if (b.dataset.key === 'Backspace') this.pressBackspace();
+      else this.pressKey(b.dataset.key);
+    });
+  }
+
+  /** Types a letter into the selected box, then moves to the next empty one. */
+  pressKey(ch) {
+    if (this.phase !== 'input') return;
+    this.userMoved = true;
+    const input = this.inputs[this.selected];
+    if (!input) return;
+    input.value = ch;
+    input.parentElement.classList.remove('ok', 'bad');
+    this.h.onType();
+    if (navigator.vibrate) navigator.vibrate(8);
+
+    const n = this.inputs.length;
+    for (let k = 1; k <= n; k++) {
+      const i = (this.selected + k) % n;
+      if (!this.inputs[i].value) {
+        this.selectBlank(i);
+        return;
+      }
+    }
+  }
+
+  pressBackspace() {
+    if (this.phase !== 'input') return;
+    this.userMoved = true;
+    const n = this.inputs.length;
+    let i = this.selected;
+    if (!this.inputs[i].value) {
+      // Nothing here: step back to the previous box that has a letter.
+      for (let k = 1; k < n; k++) {
+        const j = (i - k + n) % n;
+        if (this.inputs[j].value) {
+          i = j;
+          break;
+        }
+      }
+    }
+    this.inputs[i].value = '';
+    this.inputs[i].parentElement.classList.remove('ok', 'bad');
+    this.selectBlank(i);
+    this.h.onType();
+  }
+
+  /** Marks one letter box as the one the next key press goes into. */
+  selectBlank(index, byUser = false) {
+    if (index < 0 || index >= this.inputs.length) return;
+    if (byUser) this.userMoved = true;
+    this.selected = index;
+    this.inputs.forEach((input, i) => input.parentElement.classList.toggle('selected', i === index));
+  }
+
+  // ---- screens -----------------------------------------------------------
+
+  hideLoading() {
+    this.el.loading.hidden = true;
+  }
+
+  showError(title, detail) {
+    showStartError(title, detail);
+  }
+
+  showTitle(characters, save) {
+    const { el } = this;
+    el.eggChoices.innerHTML = '';
+    for (const c of characters) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'egg-btn';
+      btn.dataset.id = c.id;
+      btn.style.setProperty('--pet', c.color);
+      btn.innerHTML = `
+        <span class="egg-emoji" aria-hidden="true">${c.icon}</span>
+        <span class="egg-name">${escapeHtml(c.name)}</span>
+        <span class="egg-tag">${escapeHtml(c.tagline)}</span>`;
+      btn.setAttribute('aria-label', `Hatch the ${c.name.toLowerCase()}`);
+      el.eggChoices.append(btn);
+    }
+    const canContinue = save && save.index > 0 && save.index < save.total;
+    el.btnContinue.hidden = !canContinue;
+    if (canContinue) el.btnContinue.textContent = `Continue with ${save.petName} (round ${save.index + 1})`;
+    el.title.hidden = false;
+  }
+
+  hideTitle() {
+    this.el.title.hidden = true;
+  }
+
+  showNaming(character) {
+    const { el } = this;
+    el.nameTitle.textContent = `It's a ${character.name.toLowerCase()}!`;
+    el.nameInput.value = character.defaultName;
+    el.naming.hidden = false;
+    setTimeout(() => {
+      el.nameInput.focus();
+      el.nameInput.select();
+    }, 50);
+  }
+
+  hideNaming() {
+    this.el.naming.hidden = true;
+  }
+
+  showGame({ name, icon, color }) {
+    const { el } = this;
+    document.documentElement.style.setProperty('--accent', color);
+    document.documentElement.style.setProperty('--accent-dark', shade(color, -0.18));
+    el.petIcon.textContent = icon;
+    el.petName.textContent = name;
+    el.hud.hidden = false;
+    el.panel.hidden = false;
+    el.keys.hidden = !this.touchMode;
+    this.applyLayout();
+  }
+
+  hideGame() {
+    this.el.panel.hidden = true;
+    this.el.keys.hidden = true;
+    this.applyLayout();
+  }
+
+  // ---- spelling panel ----------------------------------------------------
+
+  setRound(index, total, round) {
+    const { el } = this;
+    el.roundNo.textContent = String(index + 1);
+    el.roundTotal.textContent = String(total);
+    this.isLast = index === total - 1;
+
+    // Tiles: given letters are fixed, blanks are inputs.
+    const letters = [...round.pattern];
+    el.word.innerHTML = '';
+    el.word.style.setProperty('--n', String(letters.length));
+    this.inputs = [];
+    letters.forEach((ch) => {
+      const tile = document.createElement('div');
+      if (ch === '_') {
+        tile.className = 'tile blank';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = this.touchMode ? 'none' : 'text';
+        input.autocapitalize = 'off';
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+        input.maxLength = 1;
+        input.enterKeyHint = 'done';
+        if (this.touchMode) {
+          // Read-only boxes never raise the phone's keyboard.
+          input.readOnly = true;
+          input.tabIndex = -1;
+        }
+        input.setAttribute('aria-label', `Missing letter ${this.inputs.length + 1} of ${round.blanks}`);
+        tile.append(input);
+        this.inputs.push(input);
+      } else {
+        tile.className = 'tile given';
+        tile.textContent = ch;
+      }
+      el.word.append(tile);
+    });
+
+    this.sentenceBlank = round.sentenceBlank;
+    this.renderSentence();
+    el.hint.textContent = `Hint: ${round.hint}`;
+    el.hint.hidden = true;
+    this.setFeedback('', 'info');
+    this.setPhase('input');
+    this.userMoved = false;
+    this.selectBlank(0);
+  }
+
+  /** Draws the example sentence, with the word hidden or shown. */
+  renderSentence(word = '', missed = false) {
+    // Keep the word and any punctuation right after it on the same line.
+    const wrap = (inner) => (match, gapText, punct) => `<span class="keep">${inner(gapText)}${punct}</span>`;
+    if (!word) {
+      const gap = wrap((gapText) => `<span class="gap">${gapText}</span>`);
+      this.el.sentence.innerHTML = escapeHtml(this.sentenceBlank).replace(/(_+)([.,!?;:]*)/, gap);
+      return;
+    }
+    const answer = wrap(() => `<span class="answer${missed ? ' answer--missed' : ''}">${escapeHtml(word)}</span>`);
+    this.el.sentence.innerHTML = escapeHtml(this.sentenceBlank).replace(/(_+)([.,!?;:]*)/, answer);
+  }
+
+  setDots(results, total, current) {
+    const { el } = this;
+    el.dots.innerHTML = '';
+    for (let i = 0; i < total; i++) {
+      const dot = document.createElement('i');
+      const r = results[i];
+      dot.className = 'dot';
+      if (r) {
+        dot.classList.add(`s${r.stars}`);
+        dot.title = `${r.word}: ${STAR_TITLES[r.stars]}`;
+      } else if (i === current) {
+        dot.classList.add('current');
+      }
+      el.dots.append(dot);
+    }
+  }
+
+  setPhase(phase) {
+    const { el } = this;
+    const input = phase === 'input';
+    this.phase = phase;
+    el.btnCheck.hidden = !input;
+    el.btnNext.hidden = input;
+    el.btnNext.textContent = phase === 'last' ? 'See my results ➜' : 'Next word ➜';
+    if (this.keyAction) this.keyAction.textContent = input ? 'Check ✓' : el.btnNext.textContent;
+    for (const i of this.inputs) i.disabled = !input;
+    if (!input) this.inputs.forEach((i) => i.parentElement.classList.remove('selected'));
+  }
+
+  setFeedback(text, kind = 'info') {
+    const { el } = this;
+    el.feedback.textContent = text;
+    el.feedback.className = `feedback feedback--${kind}`;
+  }
+
+  showHint(show = true) {
+    this.el.hint.hidden = !show;
+  }
+
+  /** The letters the player typed, one per blank. */
+  answer() {
+    return this.inputs.map((i) => i.value.trim().toLowerCase());
+  }
+
+  /** Shakes the tiles that are still empty. */
+  flagEmpty() {
+    this.inputs.forEach((input) => {
+      if (input.value) return;
+      const tile = input.parentElement;
+      tile.classList.remove('bad');
+      void tile.offsetWidth; // restart the animation
+      tile.classList.add('bad');
+      setTimeout(() => tile.classList.remove('bad'), 450);
+    });
+  }
+
+  /**
+   * Shows the outcome of a wrong attempt: wrong letters flash red and are
+   * cleared, right ones turn green and stay.
+   */
+  markWrong(wrongIndexes) {
+    const wrong = new Set(wrongIndexes);
+    this.inputs.forEach((input, i) => {
+      const tile = input.parentElement;
+      tile.classList.remove('ok', 'bad');
+      if (wrong.has(i)) {
+        void tile.offsetWidth;
+        tile.classList.add('bad');
+        setTimeout(() => {
+          tile.classList.remove('bad');
+          if (!input.disabled) input.value = '';
+        }, 550);
+      } else {
+        tile.classList.add('ok');
+      }
+    });
+    const first = wrongIndexes.length ? Math.min(...wrongIndexes) : 0;
+    setTimeout(() => this.focusBlank(first), 600);
+  }
+
+  /** Shows the finished word in the tiles and in the sentence. */
+  showAnswer(word, { missed = false } = {}) {
+    const { el } = this;
+    let blank = 0;
+    [...word].forEach((ch, i) => {
+      const tile = el.word.children[i];
+      if (!tile.classList.contains('blank')) return;
+      tile.classList.remove('ok', 'bad', 'selected');
+      tile.classList.add(missed ? 'shown' : 'ok');
+      this.inputs[blank].value = ch;
+      blank++;
+    });
+    this.renderSentence(word, missed);
+  }
+
+  // ---- typing in the tiles -----------------------------------------------
+
+  blankIndex(input) {
+    return this.inputs.indexOf(input);
+  }
+
+  /**
+   * Puts the cursor on a letter box. On touch devices this only marks the
+   * box as selected; focusing an input there would raise the phone's
+   * keyboard.
+   */
+  focusBlank(index, clear = false) {
+    const input = this.inputs[index];
+    if (!input || input.disabled) return;
+    if (clear) input.value = '';
+    if (this.touchMode) {
+      this.selectBlank(index);
+      return;
+    }
+    input.focus();
+    input.select();
+  }
+
+  /** Puts the cursor on the first empty box, unless the player already chose one. */
+  focusFirstEmpty() {
+    if (this.userMoved) return;
+    const i = this.inputs.findIndex((input) => !input.value);
+    this.focusBlank(i >= 0 ? i : 0);
+  }
+
+  onInput(e) {
+    const input = e.target;
+    if (!input.matches('input') || input.disabled || this.touchMode) return;
+    const cleaned = input.value.replace(/[^a-zA-Z]/g, '').slice(-1).toLowerCase();
+    if (input.value !== cleaned) input.value = cleaned;
+    input.parentElement.classList.remove('ok', 'bad');
+    if (cleaned) {
+      this.h.onType();
+      this.focusBlank(this.blankIndex(input) + 1);
+    }
+  }
+
+  onKeydown(e) {
+    const input = e.target;
+    if (!input.matches('input') || input.disabled || this.touchMode) return;
+    const i = this.blankIndex(input);
+    if (e.key === 'Backspace' && !input.value) {
+      e.preventDefault();
+      this.focusBlank(i - 1, true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      this.focusBlank(i - 1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      this.focusBlank(i + 1);
+    }
+  }
+
+  onPaste(e) {
+    const input = e.target;
+    if (!input.matches('input') || input.disabled || this.touchMode) return;
+    e.preventDefault();
+    const letters = (e.clipboardData.getData('text') || '').replace(/[^a-zA-Z]/g, '').toLowerCase();
+    if (!letters) return;
+    let i = this.blankIndex(input);
+    for (const ch of letters) {
+      if (i >= this.inputs.length) break;
+      this.inputs[i].value = ch;
+      this.inputs[i].parentElement.classList.remove('ok', 'bad');
+      i++;
+    }
+    this.h.onType();
+    this.focusBlank(i);
+  }
+
+  // ---- pet status --------------------------------------------------------
+
+  setStats(stats) {
+    for (const meter of this.el.hud.querySelectorAll('.meter')) {
+      const value = Math.round(stats[meter.dataset.stat]);
+      const bar = meter.querySelector('.bar');
+      bar.setAttribute('aria-valuenow', String(value));
+      bar.firstElementChild.style.width = `${value}%`;
+      meter.classList.toggle('low', value < 30);
+    }
+  }
+
+  setCounts(treats, stars) {
+    this.el.treats.querySelector('b').textContent = String(treats);
+    this.el.stars.querySelector('b').textContent = String(stars);
+  }
+
+  setSound(on) {
+    this.el.btnSound.textContent = on ? '🔊' : '🔇';
+    this.el.btnSound.setAttribute('aria-pressed', String(on));
+    this.el.btnSound.setAttribute('aria-label', on ? 'Sound is on' : 'Sound is off');
+  }
+
+  setCareEnabled(enabled) {
+    for (const b of [this.el.btnFeed, this.el.btnPlay, this.el.btnRest]) b.disabled = !enabled;
+  }
+
+  /** Pulses the listen buttons while the voice is playing. */
+  setSpeaking(on) {
+    this.el.btnWord.classList.toggle('speaking', on);
+    this.el.btnSentence.classList.toggle('speaking', on);
+  }
+
+  // ---- speech bubble -----------------------------------------------------
+
+  say(text, ms = 2600) {
+    const { bubble } = this.el;
+    bubble.textContent = text;
+    bubble.hidden = false;
+    bubble.classList.remove('pop');
+    void bubble.offsetWidth;
+    bubble.classList.add('pop');
+    this.placeBubble(this.anchor.x, this.anchor.y);
+    clearTimeout(this.bubbleTimer);
+    if (ms > 0) this.bubbleTimer = setTimeout(() => this.hideBubble(), ms);
+  }
+
+  hideBubble() {
+    clearTimeout(this.bubbleTimer);
+    this.el.bubble.hidden = true;
+  }
+
+  /** Moves the bubble to follow the pet's head. */
+  placeBubble(x, y) {
+    this.anchor.x = x;
+    this.anchor.y = y;
+    const bubble = this.el.bubble;
+    if (bubble.hidden) return;
+    const half = bubble.offsetWidth / 2 + 8;
+    // Keep clear of the status bar and the screen edges.
+    const lowest = Math.max(48, this.topLimit + bubble.offsetHeight);
+    bubble.style.left = `${Math.min(Math.max(x, half), window.innerWidth - half)}px`;
+    bubble.style.top = `${Math.max(y, lowest)}px`;
+  }
+
+  // ---- results -----------------------------------------------------------
+
+  showEnd({ title, stars, max, review }) {
+    const { el } = this;
+    el.endTitle.textContent = title;
+    el.endScore.textContent = `You earned ${stars} of ${max} stars.`;
+    const ratio = stars / max;
+    el.endStars.textContent = ratio >= 0.8 ? '⭐⭐⭐' : ratio >= 0.5 ? '⭐⭐' : '⭐';
+
+    el.reviewList.innerHTML = '';
+    el.reviewBox.hidden = review.length === 0;
+    for (const item of review) {
+      const li = document.createElement('li');
+      const text = document.createElement('div');
+      text.innerHTML = `<div>${escapeHtml(item.word)}</div><small>${escapeHtml(item.sentence)}</small>`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-small btn-blue';
+      btn.setAttribute('aria-label', `Hear the word ${item.word}`);
+      btn.textContent = '🔊';
+      btn.addEventListener('click', () => this.h.onHearReview(item));
+      li.append(text, btn);
+      el.reviewList.append(li);
+    }
+    el.end.hidden = false;
+  }
+
+  hideEnd() {
+    this.el.end.hidden = true;
+  }
+
+  // ---- layout ------------------------------------------------------------
+
+  /**
+   * Reports which edges of the screen are covered by UI (CSS pixels), so the
+   * 3D stage can keep the pet centred in the free space.
+   */
+  insets() {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const out = { top: 0, right: 0, bottom: 0, left: 0 };
+    // An element counts as visible only if it and all its ancestors are shown.
+    const box = (el) => (el && !el.closest('[hidden]') ? el.getBoundingClientRect() : null);
+    const { title, titleHead, titleFoot, hud, panel, naming, nameCard, end, endCard } = this.el;
+
+    const t = box(title);
+    const h = box(hud);
+    const p = box(panel) || box(endCard);
+    const n = box(naming);
+
+    if (t) {
+      out.top = titleHead.getBoundingClientRect().bottom + 8;
+      out.bottom = H - titleFoot.getBoundingClientRect().top + 8;
+      this.topLimit = 0;
+      return out;
+    }
+
+    // The panel is either a column on the right or a sheet at the bottom.
+    // The compact layout always uses the sheet, except in landscape.
+    if (p) {
+      const sheet = document.body.classList.contains('landscape') ? false : this.touchMode || p.width > W * 0.75;
+      if (sheet) out.bottom = H - p.top + 8;
+      else out.right = W - p.left + 12;
+    }
+    if (n) out.bottom = H - nameCard.getBoundingClientRect().top + 8;
+
+    if (h) {
+      const freeW = W - out.right;
+      if (h.width > W * 0.7 || freeW < 1000) out.top = Math.max(out.top, h.bottom + 8);
+      else out.left = h.right + 8;
+    }
+    this.topLimit = h ? h.bottom + 6 : 0;
+    return out;
+  }
+}
+
+/**
+ * Replaces the loading message with a start-up failure and a Try again
+ * button. This is a plain function so it also works when the game itself
+ * could not be set up.
+ */
+export function showStartError(title, detail = '') {
+  const loading = document.getElementById('loading');
+  loading.textContent = '';
+  const heading = document.createElement('strong');
+  heading.textContent = title;
+  loading.append(heading);
+  if (detail) {
+    const text = document.createElement('span');
+    text.textContent = detail;
+    loading.append(text);
+  }
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'btn btn-primary';
+  retry.textContent = 'Try again';
+  retry.addEventListener('click', () => window.location.reload());
+  loading.append(retry);
+  loading.classList.add('loading--error');
+  loading.hidden = false;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+/** Darkens (amount < 0) or lightens (amount > 0) a #rrggbb colour. */
+function shade(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount);
+  const r = mix((n >> 16) & 255);
+  const g = mix((n >> 8) & 255);
+  const b = mix(n & 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
