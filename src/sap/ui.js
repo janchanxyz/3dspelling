@@ -268,6 +268,7 @@ export class UI {
   // ---- screens -----------------------------------------------------------
 
   hideLoading() {
+    if (typeof window.__clearGameBoot === 'function') window.__clearGameBoot();
     this.el.loading.hidden = true;
   }
 

@@ -23,6 +23,7 @@
       var loading = document.getElementById('loading');
       function show(title, detail) {
         if (window.game && window.game.ready) return;
+        if (loading.hidden) return;
         loading.textContent = '';
         var heading = document.createElement('strong');
         heading.textContent = title;
@@ -36,19 +37,31 @@
         loading.append(heading, text, retry);
         loading.classList.add('loading--error');
       }
+      function clearBootTimer() {
+        if (window.__gameBootTimer) {
+          clearTimeout(window.__gameBootTimer);
+          window.__gameBootTimer = 0;
+        }
+      }
+      window.__clearGameBoot = function () {
+        clearBootTimer();
+      };
       window.addEventListener('error', function (e) {
-        if (e.target && e.target.tagName === 'SCRIPT') {
+        // Only fail the splash when the game bundle itself cannot be fetched.
+        // Other errors (WebGL first-frame glitches, late asset loads) are
+        // handled by the game, and used to flash this "Try again" screen
+        // on the very first visit.
+        var t = e.target;
+        if (t && t.tagName === 'SCRIPT' && t.src) {
           show('The game could not be loaded.', 'Check your connection, then try again.');
-        } else {
-          show('The game could not start.', 'Please try again. If it keeps happening, try Chrome, Edge or Safari.');
         }
       }, true);
-      window.addEventListener('unhandledrejection', function () {
-        show('The game could not start.', 'Please try again. If it keeps happening, try Chrome, Edge or Safari.');
-      });
-      setTimeout(function () {
+      window.__gameBootTimer = setTimeout(function () {
+        if (window.game && window.game.ready) return;
+        if (loading.hidden) return;
+        if (window.game) return;
         show('Still loading…', 'The game is taking longer than usual to download. Check your connection, then try again.');
-      }, 20000);
+      }, 60000);
     })();
   </script>
 

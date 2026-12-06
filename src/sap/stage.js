@@ -55,22 +55,36 @@ export class Stage {
    * later.
    */
   static async create(canvas) {
+    // The high-performance GPU is often not ready on the very first page
+    // load. Try a normal context first, then retry with a short backoff.
+    const prefs = ['default', 'default', 'low-power', 'high-performance', 'default', 'high-performance'];
     let lastError;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= prefs.length; attempt++) {
       try {
-        return new Stage(canvas);
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        const stage = new Stage(canvas, { powerPreference: prefs[attempt - 1] });
+        if (!stage.renderer.getContext()) {
+          stage.renderer.dispose();
+          throw new Error('WebGL context was not created');
+        }
+        return stage;
       } catch (err) {
         lastError = err;
-        console.warn(`Could not start the 3D view (attempt ${attempt} of 3):`, err.message);
-        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 700));
+        console.warn(`Could not start the 3D view (attempt ${attempt} of ${prefs.length}):`, err && err.message);
+        if (attempt < prefs.length) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
       }
     }
     throw lastError;
   }
 
-  constructor(canvas) {
+  constructor(canvas, rendererOpts = {}) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: rendererOpts.powerPreference || 'default',
+      failIfMajorPerformanceCaveat: false,
+    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
