@@ -92,8 +92,12 @@ export class Stage {
       powerPreference: rendererOpts.powerPreference || 'default',
       failIfMajorPerformanceCaveat: false,
     });
-    this.renderer.shadowMap.enabled = true;
+    // Shadows stay off until after the first presented frame — compiling the
+    // shadow map on a cold GPU is what left the canvas blank for many seconds.
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this._shadowsWanted = true;
+    this.firstFramePresented = false;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
@@ -469,6 +473,55 @@ export class Stage {
     return !!this.pick(clientX, clientY, objects);
   }
 
+  /**
+   * Time-boxed first present. Never calls renderer.compile (that can stall a
+   * cold GPU for tens of seconds). Resolves on the first render OR when the
+   * budget expires — whichever comes first. Shadows stay off.
+   */
+  async warmUpFirstFrame(budgetMs = 4000) {
+    this.resize();
+    this.updateCamera(true);
+    const deadline = performance.now() + Math.max(250, budgetMs);
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdog);
+        resolve();
+      };
+      const watchdog = setTimeout(finish, budgetMs);
+      const tick = () => {
+        if (settled) return;
+        try {
+          this.renderer.render(this.scene, this.camera);
+          this.firstFramePresented = true;
+          finish();
+          return;
+        } catch (err) {
+          console.warn('First render failed:', err && err.message);
+        }
+        if (performance.now() >= deadline) finish();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
+  /** Turn shadows on after the loader is gone — never await this on boot. */
+  enableShadows() {
+    if (!this._shadowsWanted || this.renderer.shadowMap.enabled) return;
+    this.renderer.shadowMap.enabled = true;
+    // Compile off the critical path; failures just mean the next frame compiles lazily.
+    setTimeout(() => {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch (err) {
+        console.warn('Shadow shader compile failed:', err && err.message);
+      }
+    }, 0);
+  }
+
   frame(dt, time) {
     const k = 1 - Math.exp(-dt * 3.5);
     this.view.dist += (this.wantDist - this.view.dist) * k;
@@ -484,5 +537,6 @@ export class Stage {
     }
 
     this.renderer.render(this.scene, this.camera);
+    if (!this.firstFramePresented) this.firstFramePresented = true;
   }
 }

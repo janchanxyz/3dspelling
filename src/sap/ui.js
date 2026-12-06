@@ -27,6 +27,7 @@ export class UI {
     this.h = handlers;
     this.el = {
       loading: $('#loading'),
+      stageLoading: $('#stageLoading'),
       title: $('#title'),
       titleHead: $('.title-head'),
       titleFoot: $('.title-foot'),
@@ -284,6 +285,23 @@ export class UI {
     this.el.loading.hidden = true;
   }
 
+  /** Canvas-area loader — stays until the first WebGL frame is on screen. */
+  showStageLoading(message) {
+    const el = this.el.stageLoading;
+    if (!el) return;
+    if (message) {
+      const strong = el.querySelector('strong');
+      if (strong) strong.textContent = message;
+    }
+    el.hidden = false;
+  }
+
+  hideStageLoading() {
+    if (typeof window.__clearStageLoading === 'function') window.__clearStageLoading();
+    else if (this.el.stageLoading) this.el.stageLoading.hidden = true;
+    window.__stageReady = true;
+  }
+
   showError(title, detail) {
     showStartError(title, detail);
   }
@@ -318,6 +336,33 @@ export class UI {
 
   hideTitle() {
     this.el.title.hidden = true;
+    this.clearEggWaiting();
+  }
+
+  /** Light feedback while a cold-load pick waits for 3D eggs to finish streaming. */
+  markEggWaiting(id) {
+    const pick = this.el.title.querySelector('.pick');
+    if (pick && !pick.dataset.prevText) {
+      pick.dataset.prevText = pick.textContent;
+      pick.textContent = 'Getting your egg ready…';
+    }
+    for (const btn of this.el.eggChoices.querySelectorAll('[data-id]')) {
+      const on = btn.dataset.id === id;
+      btn.classList.toggle('egg-btn--waiting', on);
+      btn.setAttribute('aria-busy', on ? 'true' : 'false');
+    }
+  }
+
+  clearEggWaiting() {
+    const pick = this.el.title.querySelector('.pick');
+    if (pick && pick.dataset.prevText) {
+      pick.textContent = pick.dataset.prevText;
+      delete pick.dataset.prevText;
+    }
+    for (const btn of this.el.eggChoices.querySelectorAll('[data-id]')) {
+      btn.classList.remove('egg-btn--waiting');
+      btn.removeAttribute('aria-busy');
+    }
   }
 
   showNaming(character) {

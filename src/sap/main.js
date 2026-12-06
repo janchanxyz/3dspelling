@@ -6,7 +6,19 @@ import { speech, staticAudioUrl } from './speech.js';
 import { sfx } from './sfx.js';
 import { UI, showStartError } from './ui.js';
 
-// 3D modules (Three.js) are loaded lazily after the HTML title is shown.
+// Start the full 3D chunk (Three.js + pets + eggs) as soon as this entry
+// module evaluates. The built index.html also modulepreloads it so a cold
+// visit begins the download during HTML parse, not after a user tap.
+const world3dReady = import('./world3d.js');
+// Word list is large (~680KB). Start it only after the 3D module finishes so a
+// cold visit spends bandwidth on eggs/Three.js first, then streams words.
+const roundsReady = world3dReady
+  .then(() => api.rounds())
+  .catch((err) => {
+    console.warn('Could not preload today\'s words:', err);
+    return null;
+  });
+
 let Stage;
 let Particles;
 let Pet;
@@ -126,6 +138,9 @@ class Game {
     this.hudTimer = 0;
     this.careEnabled = null;
     this.lastPat = 0;
+    this._queuedEgg = null;
+    this.eggsReady = false;
+    this.eggAnimFrames = 0;
     this.sound = true;
     this.sharePayload = null;
     this.shareCard = null;
@@ -174,9 +189,31 @@ class Game {
   }
 
   async init() {
+    const LOADER_MS = 4000;
+    const STAGE_MS = 8000;
+    let loaderWatchdog = 0;
     try {
-      // Title HTML is already visible from the inline boot script. Characters
-      // are tiny; rounds (word list) and Three.js load in parallel afterward.
+      // Canvas-area loader from HTML boot. Hide on first present OR timeout —
+      // never wait on unbounded shader compile.
+      this.ui.showStageLoading('Loading the 3D island…');
+      loaderWatchdog = window.setTimeout(() => this.ui.hideStageLoading(), LOADER_MS);
+
+      // Kick WebGL as soon as the 3D module is ready — in parallel with title.
+      const stageBoot = (async () => {
+        const world = await world3dReady;
+        Stage = world.Stage;
+        Particles = world.Particles;
+        Pet = world.Pet;
+        PETS = world.PETS;
+        Egg = world.Egg;
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const stage = await Stage.create(this.canvas);
+        // Time-boxed first present; no compile(); no shadows here.
+        await stage.warmUpFirstFrame(LOADER_MS);
+        return stage;
+      })();
+
       const characters = await api.characters();
       this.characters = characters.map((c) => ({ ...c, icon: PET_ICONS[c.id] || '🥚' }));
       this.setSound(this.save ? this.save.sound !== false : true);
@@ -185,25 +222,38 @@ class Game {
       this.ready = true;
 
       const pendingEgg = window.__pendingEgg;
-      window.__pendingEgg = null;
       const pendingContinue = window.__pendingContinue;
-      window.__pendingContinue = false;
-      if (pendingEgg) this.chooseEgg(pendingEgg);
 
-      const [rounds, world] = await Promise.all([api.rounds(), import('./world3d.js')]);
-      this.rounds = rounds;
-      Stage = world.Stage;
-      Particles = world.Particles;
-      Pet = world.Pet;
-      PETS = world.PETS;
-      Egg = world.Egg;
+      const stageOrTimeout = await Promise.race([
+        stageBoot.then((stage) => ({ stage, timedOut: false })),
+        sleep(STAGE_MS).then(() => ({ stage: null, timedOut: true })),
+      ]);
 
-      if (pendingContinue) this.continueGame();
+      if (!stageOrTimeout.stage) {
+        // Hard cap: do not spin forever. Prefer a late stageBoot if it finishes.
+        clearTimeout(loaderWatchdog);
+        this.ui.hideStageLoading();
+        const late = await Promise.race([
+          stageBoot.then((stage) => stage).catch(() => null),
+          sleep(2000).then(() => null),
+        ]);
+        if (!late) {
+          this.ui.showError(
+            'The 3D island is taking too long.',
+            'Check your connection, then tap Try again. A refresh often helps the first visit.',
+          );
+          this._rejectStage(new Error('WebGL start timed out'));
+          return;
+        }
+        this.stage = late;
+      } else {
+        this.stage = stageOrTimeout.stage;
+      }
 
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Loader must not wait for shadows, egg idle, or further compiles.
+      clearTimeout(loaderWatchdog);
+      this.ui.hideStageLoading();
 
-      this.stage = await Stage.create(this.canvas);
       this.particles = new Particles(this.stage.scene);
       this.stage.onContextLost = () => {
         speech.stop();
@@ -211,23 +261,70 @@ class Game {
       };
       this.spawnEggs();
       this.refreshLayout();
-      this._resolveStage();
+      this.eggAnimFrames = 0;
+      this.eggsReady = false;
       this.lastFrame = performance.now();
       requestAnimationFrame(this.frame);
+
+      // Shadows after the island is visible — never on the loader path.
+      setTimeout(() => {
+        if (this.stage) this.stage.enableShadows();
+      }, 0);
+
+      // Hatch still waits for idle eggs; loader already hidden.
+      await this.waitForEggIdle();
+      this.eggsReady = true;
+      this._resolveStage();
+
+      // Words keep streaming in the background — never block hatch on them.
+      roundsReady.then((rounds) => {
+        if (rounds && rounds.length) this.rounds = rounds;
+      });
+
+      const eggId = window.__pendingEgg || pendingEgg || this._queuedEgg;
+      const cont = window.__pendingContinue || pendingContinue;
+      window.__pendingEgg = null;
+      window.__pendingContinue = false;
+      this._queuedEgg = null;
+      if (eggId) await this.chooseEgg(eggId);
+      else if (cont) await this.continueGame();
     } catch (err) {
       console.error(err);
+      clearTimeout(loaderWatchdog);
       const [title, detail] = describeFailure(err);
       this.ui.showError(title, detail);
+      this.ui.hideStageLoading();
       this._rejectStage(err);
     }
   }
 
+  /**
+   * True once 3D eggs exist, the render loop is ticking, and idle wobble has
+   * advanced — the same readiness a warm/cached load has before a tap.
+   */
+  async waitForEggIdle() {
+    const eggs = Object.values(this.eggs);
+    if (!eggs.length || !this.stage) return;
+    const started = performance.now();
+    await new Promise((resolve) => {
+      const tick = () => {
+        const presented = !!this.stage.firstFramePresented;
+        const wobbling = eggs.some((egg) => egg.time > 0.25);
+        const framed = this.eggAnimFrames >= 20;
+        const timedOut = performance.now() - started > 4000;
+        if ((presented && wobbling && framed) || (presented && timedOut) || timedOut) resolve();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
 
   async waitForStage() {
-    if (this.stage) return true;
+    if (this.stage && this.eggsReady) return true;
     try {
       await this.stageReady;
-      return !!this.stage;
+      return !!(this.stage && this.eggsReady);
     } catch {
       return false;
     }
@@ -236,13 +333,17 @@ class Game {
   // ---- main loop ---------------------------------------------------------
 
   frame(now) {
-    if (!this.stage || !this.particles) return;
+    if (!this.stage || !this.particles) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
     // Clamp long gaps (a background tab, a slow device) so animations stay
     // smooth instead of jumping.
     const dt = Math.min(Math.max((now - this.lastFrame) / 1000, 0), 0.25);
     this.lastFrame = now;
     this.time += dt;
     this.adaptQuality(dt);
+    if (!this.eggsReady) this.eggAnimFrames += 1;
 
     if (this.state === 'playing') this.tickStats(dt);
     for (const egg of Object.values(this.eggs)) egg.update(dt);
@@ -327,9 +428,31 @@ class Game {
   }
 
   async chooseEgg(id) {
+    // Allow picks while the HTML title is up but 3D is still streaming in.
+    if (this.state === 'hatching' || this.state === 'naming' || this.state === 'playing' || this.state === 'finished') return;
+    if (this.state !== 'title' && this.state !== 'loading') return;
+
+    this._queuedEgg = id;
+    window.__pendingEgg = id;
+    this.ui.markEggWaiting(id);
+
+    if (!this.eggsReady || !this.eggs[id]) {
+      if (!(await this.waitForStage())) {
+        this.ui.clearEggWaiting();
+        return;
+      }
+    }
+    // A newer pick, or init already started hatching this queue.
+    if (this._queuedEgg !== id) return;
     if (this.state !== 'title') return;
-    if (!this.eggs[id] && !(await this.waitForStage())) return;
-    if (!this.eggs[id]) return;
+    if (!this.eggs[id]) {
+      this.ui.clearEggWaiting();
+      return;
+    }
+
+    this._queuedEgg = null;
+    window.__pendingEgg = null;
+    this.ui.clearEggWaiting();
     this.state = 'hatching';
     sfx.unlock();
     sfx.pop();
@@ -350,9 +473,16 @@ class Game {
     this.pet.appear();
     this.ui.say(`${this.character.defaultName} hatched! 🎉`, 2600);
     await sleep(650);
+    await this.ensureRounds();
     this.state = 'naming';
     this.ui.showNaming(this.character);
     this.refreshLayout();
+  }
+
+  async ensureRounds() {
+    if (this.rounds && this.rounds.length) return;
+    const rounds = await roundsReady;
+    this.rounds = rounds && rounds.length ? rounds : await api.rounds();
   }
 
   named(name) {
@@ -386,7 +516,8 @@ class Game {
   async continueGame() {
     const save = this.save;
     if (this.state !== 'title' || !save) return;
-    if (!this.stage && !(await this.waitForStage())) return;
+    if ((!this.stage || !this.eggsReady) && !(await this.waitForStage())) return;
+    await this.ensureRounds();
     sfx.unlock();
     sfx.click();
     this.character = this.characters.find((c) => c.id === save.character);

@@ -285,10 +285,21 @@ export default {
       return new Response('Not found', { status: 404, headers: corsHeaders() });
     }
 
+    const path = url.pathname;
+    const isImmutable = path.startsWith('/assets/') || path.startsWith('/audio/') || /\.(?:png|mp3|woff2?|js)$/i.test(path);
+
+    // Module scripts are fetched with CORS (Vite tags them crossorigin).
+    // Asset responses previously had no ACAO, and OPTIONS returned 405.
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders({ 'Access-Control-Max-Age': '86400' }) });
+    }
+
     const res = await env.ASSETS.fetch(request);
     const headers = new Headers(res.headers);
-    const path = url.pathname;
-    if (path.startsWith('/assets/') || path.startsWith('/audio/') || /\.(?:png|mp3|woff2?)$/i.test(path)) {
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (isImmutable) {
       headers.set('Cache-Control', 'public, max-age=31536000, immutable');
     } else if (path === '/' || path.endsWith('.html') || path.endsWith('.css')) {
       headers.set('Cache-Control', 'public, max-age=0, must-revalidate');

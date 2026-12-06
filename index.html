@@ -11,8 +11,14 @@
 </head>
 <body>
   <canvas id="stage" aria-label="Your pet on a floating island"></canvas>
+  <div id="stageLoading" class="stage-loading" role="status" aria-live="polite">
+    <span class="stage-loading__spin" aria-hidden="true"></span>
+    <strong>Loading the 3D island…</strong>
+    <span class="stage-loading__hint">First visit can take a few seconds</span>
+    <button type="button" class="btn btn-primary stage-loading__retry" id="stageRetry">Try again</button>
+  </div>
 
-  <div id="loading" class="loading" role="status">Warming up the island…</div>
+  <div id="loading" class="loading" role="status" hidden>Warming up the island…</div>
   <noscript>
     <style>#loading { display: none; }</style>
     <div class="loading">3dspelling needs JavaScript to run.</div>
@@ -59,8 +65,15 @@
       var btnContinue = document.getElementById('btnContinue');
       var SAVE_KEY = '3dspelling-spell-a-pet.v1';
 
+      var stageLoading = document.getElementById('stageLoading');
+      var stageHintTimer = 0;
+      var stageFailTimer = 0;
+      var stageTryAgainTimer = 0;
+
       function show(msgTitle, detail) {
-        if (window.game && window.game.ready) return;
+        // Do not skip just because #loading was hidden at boot (title-first).
+        if (window.__stageReady || (window.game && window.game.ready && window.game.eggsReady)) return;
+        if (stageLoading) stageLoading.hidden = true;
         loading.hidden = false;
         loading.textContent = '';
         var heading = document.createElement('strong');
@@ -75,20 +88,39 @@
         loading.append(heading, text, retry);
         loading.classList.add('loading--error');
       }
+      function clearStageLoadTimers() {
+        if (stageHintTimer) { clearTimeout(stageHintTimer); stageHintTimer = 0; }
+        if (stageFailTimer) { clearTimeout(stageFailTimer); stageFailTimer = 0; }
+        if (stageTryAgainTimer) { clearTimeout(stageTryAgainTimer); stageTryAgainTimer = 0; }
+      }
       function clearBootTimer() {
         if (window.__gameBootTimer) {
           clearTimeout(window.__gameBootTimer);
           window.__gameBootTimer = 0;
         }
       }
+      // Clears only the old #loading splash timers — never the #stageLoading watchdog.
       window.__clearGameBoot = function () {
         clearBootTimer();
       };
+      // Called when the game hides the canvas loader after a real first frame.
+      window.__clearStageLoading = function () {
+        window.__stageReady = true;
+        clearStageLoadTimers();
+        if (stageLoading) stageLoading.hidden = true;
+        // A healthy load must not count as a used auto-retry in this tab.
+        try { sessionStorage.removeItem('3dspelling-auto-retry'); } catch (e) { /* ignore */ }
+      };
 
       // Show the egg-pick screen immediately — do not wait for the JS bundle.
+      // Keep #stageLoading visible until WebGL presents the first frame (or the
+      // inline watchdog below fires). Do not clear the stage watchdog here.
       loading.hidden = true;
       title.hidden = false;
-      clearBootTimer();
+      var stageRetry = document.getElementById('stageRetry');
+      if (stageRetry) {
+        stageRetry.addEventListener('click', function () { window.location.reload(); });
+      }
       try {
         var save = JSON.parse(localStorage.getItem(SAVE_KEY));
         if (save && save.v === 1 && save.index > 0 && save.index < save.total) {
@@ -97,37 +129,78 @@
         }
       } catch (e) { /* ignore */ }
 
-      // Queue egg / continue taps until Game binds its own listeners.
+      // Queue egg / continue taps until the 3D eggs exist. Game.chooseEgg also
+      // handles clicks once UI is bound; keeping __pendingEgg lets a cold-load
+      // pick survive until hatch can play with real egg meshes.
       eggChoices.addEventListener('click', function (e) {
         var btn = e.target.closest('[data-id]');
         if (!btn) return;
-        if (window.game) return;
         window.__pendingEgg = btn.dataset.id;
         window.__pendingContinue = false;
+        if (window.game && window.game.ready && typeof window.game.chooseEgg === 'function') {
+          window.game.chooseEgg(btn.dataset.id);
+        }
       });
       btnContinue.addEventListener('click', function () {
-        if (window.game) return;
         window.__pendingContinue = true;
         window.__pendingEgg = null;
+        if (window.game && window.game.ready && typeof window.game.continueGame === 'function') {
+          window.game.continueGame();
+        }
       });
 
       window.addEventListener('error', function (e) {
-        // Only fail the splash when the game bundle itself cannot be fetched.
         var t = e.target;
-        if (t && t.tagName === 'SCRIPT' && t.src) {
+        if (!t) return;
+        var tag = t.tagName;
+        var src = t.src || t.href || '';
+        // Module entry, world3d preload, or other game script/link failed.
+        if ((tag === 'SCRIPT' && src) || (tag === 'LINK' && t.rel === 'modulepreload' && src)) {
+          clearStageLoadTimers();
           show('The game could not be loaded.', 'Check your connection, then try again.');
         }
       }, true);
-      setTimeout(function () {
-        if (loading.hidden || loading.classList.contains('loading--error')) return;
-        if (window.game && window.game.ready) return;
-        loading.textContent = 'Loading the 3D game… The first visit can take a little longer.';
+
+      // Inline #stageLoading watchdog — must not depend on any module executing.
+      // 4s: update the hint.
+      // 3s: automatically reload once (same as Try again) if the island is not ready.
+      // 8s: if this visit already used the auto-reload, show Try again (no loop).
+      var AUTO_RETRY_KEY = '3dspelling-auto-retry';
+      function alreadyAutoRetried() {
+        try { return sessionStorage.getItem(AUTO_RETRY_KEY) === '1'; } catch (e) { return false; }
+      }
+      function markAutoRetry() {
+        try { sessionStorage.setItem(AUTO_RETRY_KEY, '1'); return true; } catch (e) { return false; }
+      }
+      stageHintTimer = setTimeout(function () {
+        if (window.__stageReady) return;
+        if (!stageLoading || stageLoading.hidden) return;
+        var hint = stageLoading.querySelector('.stage-loading__hint');
+        if (hint) hint.textContent = 'Still loading… First visit can take a few seconds.';
+        var strong = stageLoading.querySelector('strong');
+        if (strong) strong.textContent = 'Still loading the 3D island…';
       }, 4000);
-      window.__gameBootTimer = setTimeout(function () {
-        if (window.game && window.game.ready) return;
-        if (loading.hidden) return;
-        show('Still loading…', 'The game is taking longer than usual to start. Check your connection, then try again.');
-      }, 20000);
+      stageFailTimer = setTimeout(function () {
+        if (window.__stageReady) return;
+        if (stageLoading && stageLoading.hidden) return;
+        if (!alreadyAutoRetried() && markAutoRetry()) {
+          window.location.reload();
+          return;
+        }
+        show(
+          'The 3D island is taking too long.',
+          'Check your connection, then tap Try again. A refresh often helps the first visit.'
+        );
+      }, 3000);
+      stageTryAgainTimer = setTimeout(function () {
+        if (window.__stageReady) return;
+        if (stageLoading && stageLoading.hidden) return;
+        // Second failure (already auto-reloaded, or sessionStorage unavailable).
+        show(
+          'The 3D island is taking too long.',
+          'Check your connection, then tap Try again. A refresh often helps the first visit.'
+        );
+      }, 8000);
     })();
   </script>
 
