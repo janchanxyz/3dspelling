@@ -1,12 +1,6 @@
 /**
  * Client-side spelling content from 3dspelling / p5english daily puzzles.
  */
-import {
-  hkDateString,
-  pickDailyWords,
-  buildPuzzle,
-  DAILY_ROUNDS,
-} from '../daily.js';
 
 const CHARACTERS = [
   { id: 'bear', name: 'Bear', defaultName: 'Mochi', tagline: 'Cuddly and calm', color: '#b9824f' },
@@ -36,11 +30,14 @@ function normalizeAnswer(s) {
     .replace(/[^a-z]/g, '');
 }
 
-/** @returns {Array<object>} full round records including _word, _wordId */
-export function buildRounds(dateStr = hkDateString()) {
-  const words = pickDailyWords(dateStr);
+/** @returns {Promise<Array<object>>} full round records including _word, _wordId */
+export async function buildRounds(dateStr) {
+  // Words JSON is large — load it only when rounds are needed, not in the entry chunk.
+  const { hkDateString, pickDailyWords, buildPuzzle, DAILY_ROUNDS } = await import('../daily.js');
+  const day = dateStr || hkDateString();
+  const words = pickDailyWords(day);
   return words.slice(0, DAILY_ROUNDS).map((entry, roundIndex) => {
-    const puzzle = buildPuzzle(entry, dateStr, roundIndex);
+    const puzzle = buildPuzzle(entry, day, roundIndex);
     return {
       id: roundIndex + 1,
       pattern: patternFromMask(puzzle.mask),

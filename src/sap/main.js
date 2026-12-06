@@ -1,15 +1,17 @@
 // Spell-a-Pet: game flow. Ties the 3D stage, the pets, speech and the DOM UI
 // together and keeps track of progress.
 
-import { Stage } from './stage.js';
-import { Particles } from './particles.js';
-import { Pet, MOODS } from './pets/pet.js';
-import { PETS } from './pets/index.js';
-import { Egg } from './egg.js';
 import { api, ApiError } from './api.js';
 import { speech, staticAudioUrl } from './speech.js';
 import { sfx } from './sfx.js';
 import { UI, showStartError } from './ui.js';
+
+// 3D modules (Three.js) are loaded lazily after the HTML title is shown.
+let Stage;
+let Particles;
+let Pet;
+let PETS;
+let Egg;
 
 const SAVE_KEY = '3dspelling-spell-a-pet.v1';
 const EGG_SPACING = 1.5;
@@ -18,6 +20,9 @@ const STATS = ['fullness', 'happiness', 'energy'];
 const DECAY = { fullness: 1 / 15, happiness: 1 / 25, energy: 1 / 20 };
 const LOW = 30;
 const JOYFUL = 70;
+const MOODS = ['joyful', 'content', 'hungry', 'bored', 'sleepy'];
+const PET_ICONS = { bear: '🐻', cat: '🐱', penguin: '🐧', rabbit: '🐰' };
+const KNOWN_PETS = { bear: true, cat: true, penguin: true, rabbit: true };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -33,7 +38,7 @@ function wordOf(round) {
 function loadSave() {
   try {
     const save = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (save && save.v === 1 && PETS[save.character] && Array.isArray(save.results)) return save;
+    if (save && save.v === 1 && KNOWN_PETS[save.character] && Array.isArray(save.results)) return save;
   } catch {
     /* ignore unreadable saves */
   }
@@ -164,16 +169,30 @@ class Game {
 
   async init() {
     try {
-      // Show the HTML title screen first. Creating the WebGL view can stall
-      // the main thread on a first visit, which used to leave the splash up
-      // until the player refreshed.
-      const [characters, rounds] = await Promise.all([api.characters(), api.rounds()]);
-      this.characters = characters.map((c) => ({ ...c, icon: PETS[c.id] ? PETS[c.id].icon : '🥚' }));
-      this.rounds = rounds;
+      // Title HTML is already visible from the inline boot script. Characters
+      // are tiny; rounds (word list) and Three.js load in parallel afterward.
+      const characters = await api.characters();
+      this.characters = characters.map((c) => ({ ...c, icon: PET_ICONS[c.id] || '🥚' }));
       this.setSound(this.save ? this.save.sound !== false : true);
       this.showTitle();
       this.ui.hideLoading();
       this.ready = true;
+
+      const pendingEgg = window.__pendingEgg;
+      window.__pendingEgg = null;
+      const pendingContinue = window.__pendingContinue;
+      window.__pendingContinue = false;
+      if (pendingEgg) this.chooseEgg(pendingEgg);
+
+      const [rounds, world] = await Promise.all([api.rounds(), import('./world3d.js')]);
+      this.rounds = rounds;
+      Stage = world.Stage;
+      Particles = world.Particles;
+      Pet = world.Pet;
+      PETS = world.PETS;
+      Egg = world.Egg;
+
+      if (pendingContinue) this.continueGame();
 
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -196,6 +215,7 @@ class Game {
       this._rejectStage(err);
     }
   }
+
 
   async waitForStage() {
     if (this.stage) return true;

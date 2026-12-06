@@ -18,15 +18,53 @@
     <div class="loading">3dspelling needs JavaScript to run.</div>
   </noscript>
 
+  <section id="title" class="screen screen--title" hidden>
+    <header class="title-head">
+      <h1 class="logo">3D<span> </span>Spell<span>-a-</span>Pet</h1>
+      <p class="tagline">Hatch a pet, then spell today&apos;s 10 Primary 5 words to keep it happy!</p>
+    </header>
+    <div class="title-foot">
+      <p class="pick">Pick an egg to hatch</p>
+      <div id="eggChoices" class="egg-choices" role="group" aria-label="Choose your pet">
+        <button type="button" class="egg-btn" data-id="bear" style="--pet:#b9824f" aria-label="Hatch the bear">
+          <span class="egg-emoji" aria-hidden="true">🐻</span>
+          <span class="egg-name">Bear</span>
+          <span class="egg-tag">Cuddly and calm</span>
+        </button>
+        <button type="button" class="egg-btn" data-id="cat" style="--pet:#f6a04d" aria-label="Hatch the cat">
+          <span class="egg-emoji" aria-hidden="true">🐱</span>
+          <span class="egg-name">Cat</span>
+          <span class="egg-tag">Curious and playful</span>
+        </button>
+        <button type="button" class="egg-btn" data-id="penguin" style="--pet:#4f9bd9" aria-label="Hatch the penguin">
+          <span class="egg-emoji" aria-hidden="true">🐧</span>
+          <span class="egg-name">Penguin</span>
+          <span class="egg-tag">Cool and cheerful</span>
+        </button>
+        <button type="button" class="egg-btn" data-id="rabbit" style="--pet:#f08fb0" aria-label="Hatch the rabbit">
+          <span class="egg-emoji" aria-hidden="true">🐰</span>
+          <span class="egg-name">Rabbit</span>
+          <span class="egg-tag">Bouncy and sweet</span>
+        </button>
+      </div>
+      <button id="btnContinue" class="btn btn-ghost" type="button" hidden></button>
+    </div>
+  </section>
+
   <script>
     (function () {
       var loading = document.getElementById('loading');
-      function show(title, detail) {
+      var title = document.getElementById('title');
+      var eggChoices = document.getElementById('eggChoices');
+      var btnContinue = document.getElementById('btnContinue');
+      var SAVE_KEY = '3dspelling-spell-a-pet.v1';
+
+      function show(msgTitle, detail) {
         if (window.game && window.game.ready) return;
-        if (loading.hidden) return;
+        loading.hidden = false;
         loading.textContent = '';
         var heading = document.createElement('strong');
-        heading.textContent = title;
+        heading.textContent = msgTitle;
         var text = document.createElement('span');
         text.textContent = detail;
         var retry = document.createElement('button');
@@ -46,11 +84,35 @@
       window.__clearGameBoot = function () {
         clearBootTimer();
       };
+
+      // Show the egg-pick screen immediately — do not wait for the JS bundle.
+      loading.hidden = true;
+      title.hidden = false;
+      clearBootTimer();
+      try {
+        var save = JSON.parse(localStorage.getItem(SAVE_KEY));
+        if (save && save.v === 1 && save.index > 0 && save.index < save.total) {
+          btnContinue.hidden = false;
+          btnContinue.textContent = 'Continue with ' + save.petName + ' (round ' + (save.index + 1) + ')';
+        }
+      } catch (e) { /* ignore */ }
+
+      // Queue egg / continue taps until Game binds its own listeners.
+      eggChoices.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-id]');
+        if (!btn) return;
+        if (window.game) return;
+        window.__pendingEgg = btn.dataset.id;
+        window.__pendingContinue = false;
+      });
+      btnContinue.addEventListener('click', function () {
+        if (window.game) return;
+        window.__pendingContinue = true;
+        window.__pendingEgg = null;
+      });
+
       window.addEventListener('error', function (e) {
         // Only fail the splash when the game bundle itself cannot be fetched.
-        // Other errors (WebGL first-frame glitches, late asset loads) are
-        // handled by the game, and used to flash this "Try again" screen
-        // on the very first visit.
         var t = e.target;
         if (t && t.tagName === 'SCRIPT' && t.src) {
           show('The game could not be loaded.', 'Check your connection, then try again.');
@@ -68,18 +130,6 @@
       }, 20000);
     })();
   </script>
-
-  <section id="title" class="screen screen--title" hidden>
-    <header class="title-head">
-      <h1 class="logo">3D<span> </span>Spell<span>-a-</span>Pet</h1>
-      <p class="tagline">Hatch a pet, then spell today&apos;s 10 Primary 5 words to keep it happy!</p>
-    </header>
-    <div class="title-foot">
-      <p class="pick">Pick an egg to hatch</p>
-      <div id="eggChoices" class="egg-choices" role="group" aria-label="Choose your pet"></div>
-      <button id="btnContinue" class="btn btn-ghost" type="button" hidden></button>
-    </div>
-  </section>
 
   <section id="naming" class="screen screen--naming" hidden>
     <form id="nameForm" class="card name-card" autocomplete="off">

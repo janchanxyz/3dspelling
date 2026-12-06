@@ -278,19 +278,25 @@ export class UI {
 
   showTitle(characters, save) {
     const { el } = this;
-    el.eggChoices.innerHTML = '';
-    for (const c of characters) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'egg-btn';
-      btn.dataset.id = c.id;
-      btn.style.setProperty('--pet', c.color);
-      btn.innerHTML = `
+    // Keep static egg buttons from index.html when the ids already match, so
+    // refreshing the title after the bundle loads does not flicker the pick list.
+    const existing = [...el.eggChoices.querySelectorAll('[data-id]')].map((b) => b.dataset.id).join(',');
+    const next = characters.map((c) => c.id).join(',');
+    if (existing !== next) {
+      el.eggChoices.innerHTML = '';
+      for (const c of characters) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'egg-btn';
+        btn.dataset.id = c.id;
+        btn.style.setProperty('--pet', c.color);
+        btn.innerHTML = `
         <span class="egg-emoji" aria-hidden="true">${c.icon}</span>
         <span class="egg-name">${escapeHtml(c.name)}</span>
         <span class="egg-tag">${escapeHtml(c.tagline)}</span>`;
-      btn.setAttribute('aria-label', `Hatch the ${c.name.toLowerCase()}`);
-      el.eggChoices.append(btn);
+        btn.setAttribute('aria-label', `Hatch the ${c.name.toLowerCase()}`);
+        el.eggChoices.append(btn);
+      }
     }
     const canContinue = save && save.index > 0 && save.index < save.total;
     el.btnContinue.hidden = !canContinue;
