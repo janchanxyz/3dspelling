@@ -2,6 +2,8 @@
 // panel and the pet's speech bubble. The 3D side of the game calls into this
 // class; it calls back through the `handlers` object for user actions.
 
+import { shouldAcceptLetter } from './typing.js';
+
 const $ = (selector) => document.querySelector(selector);
 
 const STAR_TITLES = { 3: 'Correct first try', 2: 'Correct second try', 1: 'Revealed' };
@@ -95,6 +97,7 @@ export class UI {
     this.touchMode = wantsOnScreenKeys();
     this.selected = 0;
     this.userMoved = false; // true once the player has picked a box themselves
+    this.slotPicked = false; // true after a deliberate blank tap/click (allows overwrite)
     this.phase = 'input';
     this.isLast = false;
     document.body.classList.toggle('touch-keys', this.touchMode);
@@ -171,7 +174,15 @@ export class UI {
     const noFocus = (e) => {
       if (this.touchMode) e.preventDefault();
     };
-    el.word.addEventListener('mousedown', noFocus);
+    el.word.addEventListener('mousedown', (e) => {
+      noFocus(e);
+      if (this.touchMode || this.phase !== 'input') return;
+      const tile = e.target.closest('.tile.blank');
+      if (!tile) return;
+      // Desktop click on a box: allow overwrite when the board is already full.
+      this.slotPicked = true;
+      this.userMoved = true;
+    });
     el.word.addEventListener('touchstart', noFocus, { passive: false });
     el.word.addEventListener('pointerdown', (e) => {
       if (!this.touchMode || this.phase !== 'input') return;
@@ -257,11 +268,16 @@ export class UI {
   /** Types a letter into the selected box, then moves to the next empty one. */
   pressKey(ch) {
     if (this.phase !== 'input') return;
+    // p5english: once every box is filled, ignore accidental extra keys unless
+    // the player just tapped a slot to replace that letter.
+    const values = this.inputs.map((input) => input.value);
+    if (!shouldAcceptLetter({ values, slotPicked: this.slotPicked })) return;
     this.userMoved = true;
     const input = this.inputs[this.selected];
     if (!input) return;
     input.value = ch;
     input.parentElement.classList.remove('ok', 'bad');
+    this.slotPicked = false;
     this.h.onType();
     if (navigator.vibrate) navigator.vibrate(8);
 
@@ -292,6 +308,7 @@ export class UI {
     }
     this.inputs[i].value = '';
     this.inputs[i].parentElement.classList.remove('ok', 'bad');
+    this.slotPicked = false;
     this.selectBlank(i);
     this.h.onType();
   }
@@ -299,7 +316,11 @@ export class UI {
   /** Marks one letter box as the one the next key press goes into. */
   selectBlank(index, byUser = false) {
     if (index < 0 || index >= this.inputs.length) return;
-    if (byUser) this.userMoved = true;
+    if (byUser) {
+      this.userMoved = true;
+      // Deliberate pick: allow replacing this letter even when the board is full.
+      this.slotPicked = true;
+    }
     this.selected = index;
     this.inputs.forEach((input, i) => input.parentElement.classList.toggle('selected', i === index));
   }
@@ -476,6 +497,7 @@ export class UI {
     this.setFeedback('', 'info');
     this.setPhase('input');
     this.userMoved = false;
+    this.slotPicked = false;
     this.selectBlank(0);
   }
 
@@ -650,9 +672,18 @@ export class UI {
     const input = e.target;
     if (!input.matches('input') || input.disabled || this.touchMode) return;
     const cleaned = input.value.replace(/[^a-zA-Z]/g, '').slice(-1).toLowerCase();
+    // Safety net for the keydown guard: restore the prior letter if an extra
+    // key landed on an already-complete board without a deliberate slot pick.
+    const prev = input.dataset.prev || '';
+    const before = this.inputs.map((inp) => (inp === input ? prev : inp.value));
+    if (cleaned && !shouldAcceptLetter({ values: before, slotPicked: this.slotPicked })) {
+      input.value = prev;
+      return;
+    }
     if (input.value !== cleaned) input.value = cleaned;
     input.parentElement.classList.remove('ok', 'bad');
     if (cleaned) {
+      this.slotPicked = false;
       this.h.onType();
       this.focusBlank(this.blankIndex(input) + 1);
     }
@@ -662,9 +693,20 @@ export class UI {
     const input = e.target;
     if (!input.matches('input') || input.disabled || this.touchMode) return;
     const i = this.blankIndex(input);
-    if (e.key === 'Backspace' && !input.value) {
-      e.preventDefault();
-      this.focusBlank(i - 1, true);
+    input.dataset.prev = input.value;
+    if (/^[a-zA-Z]$/.test(e.key)) {
+      const values = this.inputs.map((inp) => inp.value);
+      if (!shouldAcceptLetter({ values, slotPicked: this.slotPicked })) {
+        e.preventDefault();
+        return;
+      }
+    }
+    if (e.key === 'Backspace') {
+      this.slotPicked = false;
+      if (!input.value) {
+        e.preventDefault();
+        this.focusBlank(i - 1, true);
+      }
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       this.focusBlank(i - 1);
@@ -678,6 +720,8 @@ export class UI {
     const input = e.target;
     if (!input.matches('input') || input.disabled || this.touchMode) return;
     e.preventDefault();
+    const values = this.inputs.map((inp) => inp.value);
+    if (!shouldAcceptLetter({ values, slotPicked: this.slotPicked })) return;
     const letters = (e.clipboardData.getData('text') || '').replace(/[^a-zA-Z]/g, '').toLowerCase();
     if (!letters) return;
     let i = this.blankIndex(input);
@@ -687,6 +731,7 @@ export class UI {
       this.inputs[i].parentElement.classList.remove('ok', 'bad');
       i++;
     }
+    this.slotPicked = false;
     this.h.onType();
     this.focusBlank(i);
   }
