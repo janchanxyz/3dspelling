@@ -2,6 +2,15 @@
 // together and keeps track of progress.
 
 import { api, ApiError, clearRoundsCache } from './api.js';
+import {
+  WEATHER_EVERY,
+  CARE_EVERY,
+  WRONG_ORDER,
+  readRewardState,
+  readRewardStash,
+  writeRewardStash,
+  awardCorrectOn,
+} from './rewards.js';
 import { speech, staticAudioUrl } from './speech.js';
 import { sfx } from './sfx.js';
 import { UI, showStartError } from './ui.js';
@@ -45,10 +54,7 @@ const EGG_SPACING = 1.5;
 const STATS = ['fullness', 'happiness', 'energy'];
 // Points lost per second while playing.
 const DECAY = { fullness: 1 / 15, happiness: 1 / 25, energy: 1 / 20 };
-const WEATHER_EVERY = 10; // correct answers per weather unlock
-const CARE_EVERY = 3; // correct answers per apple/ball item
 const WRONG_DRAIN = 14; // points lost on a wrong answer
-const WRONG_ORDER = ['happiness', 'energy', 'fullness'];
 const LOW = 30;
 const JOYFUL = 70;
 const MOODS = ['joyful', 'content', 'hungry', 'bored', 'sleepy'];
@@ -94,6 +100,8 @@ function writePreferredLevel(level) {
     /* ignore */
   }
 }
+
+
 
 /** Turns a start-up failure into a short title and a sentence of advice. */
 function describeFailure(err) {
@@ -201,6 +209,8 @@ class Game {
     this.save = loadSave();
     this.level = (this.save && /^p[1-6]$/.test(this.save.level) && this.save.level) || readPreferredLevel();
     writePreferredLevel(this.level);
+    // Prefer the pet save's reward fields; fall back to the durable stash (new-pet bridge).
+    this.applyRewards(this.save || readRewardStash());
     this.lastFrame = performance.now();
     this.time = 0;
     this.frameAvg = 1 / 60;
@@ -318,17 +328,8 @@ class Game {
       this.weather.auto = false; // no free auto-cycle; changes cost an unlock
       this.weather.onChange = () => this.showWeather();
       this.ui.buildWeather(WEATHER_LIST);
-      // Title FAB needs unlock counts before Continue / hatch.
-      if (this.save) {
-        this.weatherUnlocks = Number.isFinite(this.save.weatherUnlocks) ? Math.max(0, this.save.weatherUnlocks) : 0;
-        this.weatherProgress = Number.isFinite(this.save.weatherProgress)
-          ? Math.max(0, Math.min(WEATHER_EVERY - 1, this.save.weatherProgress))
-          : 0;
-        this.careProgress = Number.isFinite(this.save.careProgress)
-          ? Math.max(0, Math.min(CARE_EVERY - 1, this.save.careProgress))
-          : 0;
-        this.lastWrongStat = WRONG_ORDER.includes(this.save.lastWrongStat) ? this.save.lastWrongStat : null;
-      }
+      // Reward inventories / progress were already applied from save or stash
+      // in the constructor so a new hatch or "Again" can keep them across days.
       // ?weather=rain (or any scene id) forces a scene for a look/debug.
       const forced = new URLSearchParams(window.location.search).get('weather');
       const knownScene = (id) => WEATHER_LIST.some((w) => w.id === id);
@@ -626,11 +627,8 @@ class Game {
   beginGame() {
     this.results = [];
     this.stars = 0;
-    this.treats = 0;
-    this.careProgress = 0;
-    this.weatherUnlocks = 0;
-    this.weatherProgress = 0;
-    this.lastWrongStat = null;
+    // Keep treats, weather unlocks, and unfinished 3/10 counters across days
+    // and "play again". They belong to the player save, not one daily set.
     this.stats = { fullness: 80, happiness: 80, energy: 80 };
     this.warned = {};
     this.state = 'playing';
@@ -664,11 +662,7 @@ class Game {
     this.petName = save.petName || this.character.defaultName;
     this.results = save.results.slice(0, this.rounds.length);
     this.stars = this.results.reduce((sum, r) => sum + (r ? r.stars : 0), 0);
-    this.treats = Number.isFinite(save.treats) ? save.treats : 0;
-    this.careProgress = Number.isFinite(save.careProgress) ? Math.max(0, Math.min(CARE_EVERY - 1, save.careProgress)) : 0;
-    this.weatherUnlocks = Number.isFinite(save.weatherUnlocks) ? Math.max(0, save.weatherUnlocks) : 0;
-    this.weatherProgress = Number.isFinite(save.weatherProgress) ? Math.max(0, Math.min(WEATHER_EVERY - 1, save.weatherProgress)) : 0;
-    this.lastWrongStat = WRONG_ORDER.includes(save.lastWrongStat) ? save.lastWrongStat : null;
+    this.applyRewards(save);
     this.stats = { ...this.stats, ...(save.stats || {}) };
 
     this.ui.hideTitle();
@@ -1004,6 +998,14 @@ class Game {
   }
 
   newPet() {
+    // Rewards belong to the player, not one pet/day — keep them for the next hatch.
+    writeRewardStash({
+      treats: this.treats,
+      careProgress: this.careProgress,
+      weatherUnlocks: this.weatherUnlocks,
+      weatherProgress: this.weatherProgress,
+      lastWrongStat: this.lastWrongStat,
+    });
     try {
       localStorage.removeItem(SAVE_KEY);
     } catch {
@@ -1177,20 +1179,9 @@ class Game {
 
   /** Correct-answer rewards: weather unlock every 10, apple/ball every 3. */
   awardCorrectRewards() {
-    const out = { weather: false, care: false };
-    this.careProgress += 1;
-    if (this.careProgress >= CARE_EVERY) {
-      this.careProgress = 0;
-      this.treats += 1;
-      out.care = true;
-    }
-    this.weatherProgress += 1;
-    if (this.weatherProgress >= WEATHER_EVERY) {
-      this.weatherProgress = 0;
-      this.weatherUnlocks += 1;
-      out.weather = true;
-    }
-    return out;
+    const { care, weather, state } = awardCorrectOn(this);
+    this.applyRewards(state);
+    return { care, weather };
   }
 
   /** Drain a different HUD meter than the previous wrong answer. */
@@ -1315,6 +1306,16 @@ class Game {
     } catch {
       /* storage may be unavailable (private mode); the game still works */
     }
+    writeRewardStash(data);
+  }
+
+  applyRewards(source) {
+    const r = readRewardState(source);
+    this.treats = r.treats;
+    this.careProgress = r.careProgress;
+    this.weatherUnlocks = r.weatherUnlocks;
+    this.weatherProgress = r.weatherProgress;
+    this.lastWrongStat = r.lastWrongStat;
   }
 }
 
