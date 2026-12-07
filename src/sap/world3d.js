@@ -4,3 +4,4 @@ export { Particles } from './particles.js';
 export { Pet, MOODS } from './pets/pet.js';
 export { PETS } from './pets/index.js';
 export { Egg } from './egg.js';
+export { Critters } from './critters.js';

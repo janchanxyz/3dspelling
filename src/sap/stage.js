@@ -113,6 +113,7 @@ export class Stage {
     this.width = 1;
     this.height = 1;
     this.clouds = [];
+    this.hideSpots = [];
     this.quality = 0;
 
     this.buildSky();
@@ -292,6 +293,7 @@ export class Stage {
         g.add(leaf);
       }
       place(g, x, z, s, 0.6);
+      this.hideSpots.push({ kind: 'tree', x, z, s });
     };
 
     const bush = (x, z, s = 1) => {
@@ -307,6 +309,7 @@ export class Stage {
         g.add(leaf);
       }
       place(g, x, z, s, 0.5);
+      this.hideSpots.push({ kind: 'bush', x, z, s });
     };
 
     // Hand-placed scenery: tall things behind, low things in front.
@@ -314,6 +317,9 @@ export class Stage {
     bush(2.5, -1.9, 1.1);
     bush(-1.1, -2.7, 0.8);
     tree(1.75, -2.75, 0.7);
+    // Two more at the front, where they stay in view beside the pet.
+    bush(-1.9, 1.5, 1.0);
+    bush(2.1, 2.1, 0.9);
     stone(2.9, -0.7, 1.2);
     stone(3.1, -0.25, 0.7);
     stone(-3.1, 0.4, 0.9);
@@ -466,6 +472,37 @@ export class Stage {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(objects, true);
     return hits.length ? hits[0] : null;
+  }
+
+  /**
+   * The tree or bush under a point of the canvas, or null. Works in screen
+   * space, so the whole crown or bush counts and a finger does not have to
+   * land on a leaf exactly.
+   */
+  spotAt(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const centre = new THREE.Vector3();
+    const edge = new THREE.Vector3();
+    let best = null;
+    let bestD = 1;
+    for (const spot of this.hideSpots) {
+      const tree = spot.kind === 'tree';
+      const [halfW, halfH, y] = tree ? [1.0 * spot.s, 1.45 * spot.s, 1.35 * spot.s] : [0.62 * spot.s, 0.5 * spot.s, 0.3 * spot.s];
+      this.world.localToWorld(centre.set(spot.x, y, spot.z));
+      const c = this.project(centre);
+      const rx = this.project(edge.copy(centre).addScaledVector(right, halfW)).x - c.x;
+      const ry = this.project(edge.copy(centre).addScaledVector(up, halfH)).y - c.y;
+      const d = ((px - c.x) / rx) ** 2 + ((py - c.y) / ry) ** 2;
+      if (d <= 1 && d < bestD) {
+        best = spot;
+        bestD = d;
+      }
+    }
+    return best;
   }
 
   /** True when a click at (clientX, clientY) hits any of `objects`. */

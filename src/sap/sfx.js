@@ -35,6 +35,33 @@ class Sfx {
     osc.stop(t0 + duration + 0.02);
   }
 
+
+  /** A short burst of filtered noise (leaves, a landing). */
+  noise({ duration = 0.12, freq = 3000, q = 0.8, volume = 0.08, delay = 0 } = {}) {
+    if (!this.enabled || !this.ctx) return;
+    const ctx = this.ctx;
+    if (!this.noiseBuffer) {
+      const length = Math.floor(ctx.sampleRate * 0.5);
+      this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const t0 = ctx.currentTime + delay;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(volume, t0 + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.start(t0, Math.random() * 0.3);
+    source.stop(t0 + duration + 0.02);
+  }
+
   click() {
     this.tone(660, { duration: 0.06, type: 'triangle', volume: 0.1 });
   }
@@ -102,6 +129,43 @@ class Sfx {
 
   boing() {
     this.tone(320, { duration: 0.16, type: 'sine', volume: 0.12, slideTo: 640 });
+  }
+
+
+  // ---- hidden animals ----
+
+  rustle() {
+    for (let i = 0; i < 3; i++) {
+      this.noise({ duration: 0.09, freq: 2600 + Math.random() * 1800, q: 0.7, volume: 0.07, delay: i * 0.07 });
+    }
+  }
+
+  land() {
+    this.tone(180, { duration: 0.09, type: 'sine', volume: 0.09, slideTo: 90 });
+  }
+
+  chirp(voice) {
+    if (voice === 'hoot') {
+      this.tone(430, { duration: 0.22, type: 'sine', volume: 0.14, slideTo: 400 });
+      this.tone(400, { duration: 0.32, type: 'sine', volume: 0.14, delay: 0.3, slideTo: 370 });
+    } else if (voice === 'trill') {
+      for (let i = 0; i < 5; i++) this.tone(3000 + (i % 2) * 300, { duration: 0.045, type: 'sine', volume: 0.08, delay: i * 0.06 });
+    } else if (voice === 'warble') {
+      [1900, 2500, 2100, 2700].forEach((f, i) => this.tone(f, { duration: 0.08, type: 'sine', volume: 0.09, delay: i * 0.09 }));
+    } else {
+      this.tone(2400, { duration: 0.07, type: 'sine', volume: 0.09, slideTo: 3200 });
+      this.tone(2600, { duration: 0.07, type: 'sine', volume: 0.09, delay: 0.1, slideTo: 3400 });
+    }
+  }
+
+  squeak() {
+    this.tone(1500, { duration: 0.08, type: 'sine', volume: 0.1, slideTo: 2300 });
+    this.tone(1700, { duration: 0.08, type: 'sine', volume: 0.09, delay: 0.11, slideTo: 2500 });
+  }
+
+  yip() {
+    this.tone(620, { duration: 0.09, type: 'triangle', volume: 0.13, slideTo: 980 });
+    this.tone(700, { duration: 0.1, type: 'triangle', volume: 0.12, delay: 0.14, slideTo: 1100 });
   }
 
   snore() {

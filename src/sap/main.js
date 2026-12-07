@@ -24,6 +24,7 @@ let Particles;
 let Pet;
 let PETS;
 let Egg;
+let Critters;
 
 const SAVE_KEY = '3dspelling-spell-a-pet.v1';
 const EGG_SPACING = 1.5;
@@ -80,6 +81,7 @@ class Game {
     this.canvas = document.getElementById('stage');
     this.stage = null;
     this.particles = null;
+    this.critters = null;
     this.ready = false;
     this.ui = new UI({
       onChooseEgg: (id) => this.chooseEgg(id),
@@ -206,6 +208,7 @@ class Game {
         Pet = world.Pet;
         PETS = world.PETS;
         Egg = world.Egg;
+        Critters = world.Critters;
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
         await new Promise((resolve) => setTimeout(resolve, 0));
         const stage = await Stage.create(this.canvas);
@@ -255,6 +258,7 @@ class Game {
       this.ui.hideStageLoading();
 
       this.particles = new Particles(this.stage.scene);
+      this.critters = new Critters(this.stage, this.particles);
       this.stage.onContextLost = () => {
         speech.stop();
         this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
@@ -348,6 +352,7 @@ class Game {
     if (this.state === 'playing') this.tickStats(dt);
     for (const egg of Object.values(this.eggs)) egg.update(dt);
     if (this.pet) this.pet.update(dt);
+    if (this.critters) this.critters.update(dt);
     this.particles.update(dt);
     this.stage.frame(dt, this.time);
 
@@ -968,18 +973,26 @@ class Game {
     sfx.unlock();
     if (this.state === 'title') {
       const id = this.eggAt(e.clientX, e.clientY);
-      if (id) this.chooseEgg(id);
-      return;
+      if (id) {
+        this.chooseEgg(id);
+        return;
+      }
+    } else if (this.stage && this.pet && this.state !== 'hatching' && this.state !== 'loading') {
+      const hit = this.stage.pick(e.clientX, e.clientY, [this.pet.root]);
+      if (hit) {
+        this.touch(this.pet.zoneOf(hit));
+        return;
+      }
     }
-    if (!this.stage || !this.pet || this.state === 'hatching' || this.state === 'loading') return;
-    const hit = this.stage.pick(e.clientX, e.clientY, [this.pet.root]);
-    if (hit) this.touch(this.pet.zoneOf(hit));
+    // A tree or bush rustles when tapped, and now and then something jumps out.
+    if (this.critters && this.stage) this.critters.tap(this.stage.spotAt(e.clientX, e.clientY));
   }
 
   onHover(e) {
     let pointer = false;
     if (this.state === 'title') pointer = !!this.eggAt(e.clientX, e.clientY);
     else if (this.stage && this.pet && this.state !== 'hatching') pointer = this.stage.hits(e.clientX, e.clientY, [this.pet.root]);
+    if (!pointer && this.critters && this.stage) pointer = !!this.stage.spotAt(e.clientX, e.clientY);
     this.canvas.style.cursor = pointer ? 'pointer' : 'default';
   }
 

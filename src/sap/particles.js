@@ -130,6 +130,28 @@ function note(ctx) {
   draw();
 }
 
+
+function leaf(ctx) {
+  ctx.translate(SIZE / 2, SIZE / 2);
+  ctx.rotate(-0.6);
+  ctx.beginPath();
+  ctx.moveTo(-46, 0);
+  ctx.quadraticCurveTo(-8, -36, 46, 0);
+  ctx.quadraticCurveTo(-8, 36, -46, 0);
+  ctx.closePath();
+  ctx.fillStyle = '#5cc46a';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#3f9e50';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-44, 0);
+  ctx.lineTo(40, 0);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#3f9e50';
+  ctx.stroke();
+}
+
 function dust(ctx) {
   const g = ctx.createRadialGradient(SIZE / 2, SIZE / 2, 4, SIZE / 2, SIZE / 2, 54);
   g.addColorStop(0, 'rgba(255,255,255,0.95)');
@@ -150,6 +172,7 @@ function makeTextures() {
     sparkle: canvasTexture(sparkle),
     crumb: canvasTexture(crumb),
     dust: canvasTexture(dust),
+    leaf: canvasTexture(leaf),
   };
   CONFETTI.forEach((color, i) => {
     tex[`confetti${i}`] = canvasTexture((ctx) => {
@@ -163,7 +186,7 @@ function makeTextures() {
 }
 
 const POOL_SIZE = 160;
-const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, note: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4 };
+const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, note: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4, leaf: 2.2 };
 
 export class Particles {
   constructor(parent) {
@@ -212,7 +235,7 @@ export class Particles {
       p.life = life * (0.75 + Math.random() * 0.5);
       p.age = 0;
       p.size = size * (0.75 + Math.random() * 0.5);
-      p.spin = kind === 'confetti' ? (Math.random() - 0.5) * 9 : kind === 'zzz' ? 0 : (Math.random() - 0.5) * 2;
+      p.spin = kind === 'confetti' || kind === 'leaf' ? (Math.random() - 0.5) * 9 : kind === 'zzz' ? 0 : (Math.random() - 0.5) * 2;
       p.kind = kind;
       p.alive = true;
     }
