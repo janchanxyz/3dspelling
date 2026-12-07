@@ -350,7 +350,7 @@ export class UI {
         <span class="egg-emoji" aria-hidden="true">${c.icon}</span>
         <span class="egg-name">${escapeHtml(c.name)}</span>
         <span class="egg-tag">${escapeHtml(c.tagline)}</span>`;
-        btn.setAttribute('aria-label', `Hatch the ${c.name.toLowerCase()}`);
+        btn.setAttribute('aria-label', `孵化${c.name}`);
         el.eggChoices.append(btn);
       }
     }
@@ -373,7 +373,7 @@ export class UI {
     const pick = this.el.title.querySelector('.pick');
     if (pick && !pick.dataset.prevText) {
       pick.dataset.prevText = pick.textContent;
-      pick.textContent = 'Getting your egg ready…';
+      pick.textContent = '蛋準備緊…';
     }
     for (const btn of this.el.eggChoices.querySelectorAll('[data-id]')) {
       const on = btn.dataset.id === id;

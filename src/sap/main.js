@@ -57,8 +57,8 @@ const WRONG_ORDER = ['happiness', 'energy', 'fullness'];
 const LOW = 30;
 const JOYFUL = 70;
 const MOODS = ['joyful', 'content', 'hungry', 'bored', 'sleepy'];
-const PET_ICONS = { bear: '🐻', cat: '🐱', penguin: '🐧', rabbit: '🐰' };
-const KNOWN_PETS = { bear: true, cat: true, penguin: true, rabbit: true };
+const PET_ICONS = { bear: '🐻', cat: '🐱', penguin: '🐧', rabbit: '🐰', chicken: '🐔', dog: '🐶' };
+const KNOWN_PETS = { bear: true, cat: true, penguin: true, rabbit: true, chicken: true, dog: true };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -472,16 +472,17 @@ class Game {
   layoutEggs() {
     if (!this.stage) return;
     const ids = Object.keys(this.eggs);
+    const many = ids.length > 4;
     const narrow = window.innerWidth / window.innerHeight < 0.8;
-    const size = narrow ? 0.8 : 1;
-    const spacing = EGG_SPACING * size + (narrow ? 0.05 : 0);
+    const size = narrow ? (many ? 0.68 : 0.8) : many ? 0.82 : 1;
+    const spacing = EGG_SPACING * size * (many ? 0.92 : 1) + (narrow ? 0.04 : 0);
     ids.forEach((id, i) => {
       const egg = this.eggs[id];
       egg.setSize(size);
       egg.place((i - (ids.length - 1) / 2) * spacing, 0.3);
     });
-    if (narrow) this.stage.setSubject({ width: 5.3, height: 3.4, targetY: 1.05 });
-    else this.stage.setSubject({ width: 6.8, height: 3.1, targetY: 0.95 });
+    if (narrow) this.stage.setSubject({ width: many ? 6.2 : 5.3, height: 3.4, targetY: 1.05 });
+    else this.stage.setSubject({ width: many ? 8.2 : 6.8, height: 3.1, targetY: 0.95 });
   }
 
   /**
@@ -1073,9 +1074,9 @@ class Game {
         return;
       }
     } else if (this.stage && this.pet && this.state !== 'hatching' && this.state !== 'loading') {
-      const hit = this.stage.pick(e.clientX, e.clientY, [this.pet.root]);
-      if (hit) {
-        this.touch(this.pet.zoneOf(hit));
+      const hits = this.stage.pickAll(e.clientX, e.clientY, [this.pet.root]);
+      if (hits.length) {
+        this.touch(this.pet.zoneOf(hits));
         return;
       }
     }

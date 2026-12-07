@@ -495,12 +495,17 @@ export class Stage {
     };
   }
 
-  /** The nearest object under a click at (clientX, clientY), or null. */
-  pick(clientX, clientY, objects) {
+  /** Every object under a click at (clientX, clientY), nearest first. */
+  pickAll(clientX, clientY, objects) {
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(objects, true);
+    return this.raycaster.intersectObjects(objects, true);
+  }
+
+  /** The nearest object under a click at (clientX, clientY), or null. */
+  pick(clientX, clientY, objects) {
+    const hits = this.pickAll(clientX, clientY, objects);
     return hits.length ? hits[0] : null;
   }
 

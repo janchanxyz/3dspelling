@@ -91,6 +91,8 @@ const SPECIES_GESTURES = {
   cat: { joyful: ['tailSwish'], content: ['tailSwish', 'lickPaw'], bored: ['lickPaw', 'tailSwish'] },
   penguin: { joyful: ['flap', 'waddle'], content: ['waddle'] },
   rabbit: { joyful: ['noseTwitch'], content: ['noseTwitch', 'earFlop'], hungry: ['noseTwitch'], bored: ['thump'], sleepy: ['earFlop'] },
+  chicken: { joyful: ['flap', 'peck'], content: ['peck', 'scratch'], hungry: ['peck'], bored: ['scratch'] },
+  dog: { joyful: ['playBow', 'tailSwish'], content: ['headTilt'], hungry: ['sniff'], bored: ['headTilt'] },
 };
 
 const clamp = THREE.MathUtils.clamp;
@@ -190,7 +192,7 @@ export class Pet {
     this.addProxy(this.earL, 'earL', 0.08);
     this.addProxy(this.earR, 'earR', 0.08);
     this.addProxy(this.nose, 'nose', 0.05);
-    if (this.mouth) this.addProxy(this.mouth.group, 'mouth', 0.05);
+    this.addProxy(this.mouthProxy || (this.mouth && this.mouth.group), 'mouth', 0.05);
     for (const eye of this.eyes) this.addProxy(eye.group, 'eye', 0.05);
   }
 
@@ -219,6 +221,7 @@ export class Pet {
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), PROXY_MATERIAL);
       ball.visible = false;
       ball.userData.zone = 'tail';
+      ball.userData.proxy = true;
       ball.position.copy(v);
       this.tail.attach(ball); // moves with the tail
     }
@@ -236,20 +239,29 @@ export class Pet {
     const proxy = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), PROXY_MATERIAL);
     proxy.visible = false;
     proxy.userData.zone = zone;
+    proxy.userData.proxy = true;
     object.attach(proxy); // moves and turns with the part
   }
 
   /**
    * Which part of the body a click hit: head, earL/earR, eye, mouth, nose,
-   * neck, armL/armR, legL/legR, belly, tail or body.
+   * neck, armL/armR, legL/legR, belly, tail or body. Takes one hit or the
+   * whole list of hits under the click, nearest first.
    */
   zoneOf(hit) {
-    const zone = hit.object.userData.zone;
+    const hits = Array.isArray(hit) ? hit : [hit];
+    const zone = hits[0].object.userData.zone;
     if (!zone) return null;
+    // The nose's helper box hangs over the mouth when the head tilts down,
+    // so a click that reaches the mouth through it counts as the mouth.
+    if (zone === 'nose' && hits[0].object.userData.proxy) {
+      const mouth = hits.find((h) => h.object.userData.zone === 'mouth' && h.distance - hits[0].distance < 0.2);
+      if (mouth) return 'mouth';
+    }
     if (zone !== 'body' && zone !== 'belly') return zone;
     // The upper part of the body (or of the tummy patch), just under the
     // head, counts as the neck.
-    return this.root.worldToLocal(hit.point.clone()).y > 0.85 ? 'neck' : zone;
+    return this.root.worldToLocal(hits[0].point.clone()).y > 0.85 ? 'neck' : zone;
   }
 
   /** Puts the pet on a spot on the island. */
@@ -1042,6 +1054,43 @@ export class Pet {
     }
   }
 
+  async gesture_peck() {
+    // Three quick pecks at the ground.
+    await this.g('headX', 0.2, 0.2);
+    for (let i = 0; i < 3; i++) {
+      await Promise.all([this.g('headX', 0.5, 0.09, ease.inQuad), this.g('stretch', -0.04, 0.09)]);
+      await Promise.all([this.g('headX', 0.12, 0.12, ease.outQuad), this.g('stretch', 0, 0.12)]);
+    }
+  }
+
+  async gesture_scratch() {
+    // Leans forward and scratches the ground with a foot.
+    await this.g('headX', 0.3, 0.25);
+    for (let i = 0; i < 4; i++) {
+      await this.g('tap', 0.14, 0.08, ease.outQuad);
+      await this.g('tap', 0, 0.09, ease.inQuad);
+    }
+  }
+
+  async gesture_headTilt() {
+    // The classic puzzled tilt, first one way, then the other.
+    this.setFace('open', 'oh');
+    await this.g('headZ', 0.32, 0.25, ease.inOutSine);
+    await this.tw.wait(0.6);
+    await this.g('headZ', -0.32, 0.35, ease.inOutSine);
+    await this.tw.wait(0.5);
+  }
+
+  async gesture_playBow() {
+    // Chest down, paws out, tail wagging: "play with me".
+    this.setFace('happy', 'open');
+    await Promise.all([this.g('headX', 0.3, 0.25), this.g('armLX', 0.7, 0.25), this.g('armRX', 0.7, 0.25), this.g('stretch', -0.05, 0.25)]);
+    for (let i = 0; i < 4; i++) {
+      await this.g('tail', 0.8, 0.08);
+      await this.g('tail', -0.8, 0.08);
+    }
+  }
+
   // ---- per-frame ---------------------------------------------------------
 
   updateIdle(dt) {
@@ -1183,11 +1232,16 @@ export class Pet {
       eye.closed.visible = eyes === 'closed';
       eye.brow.visible = eyes === 'sad';
     }
-    if (!this.mouth) return;
+    if (!this.mouth) {
+      if (this.faceHook) this.faceHook(mouth);
+      return;
+    }
     this.mouth.smile.visible = mouth === 'smile';
     this.mouth.frown.visible = mouth === 'frown';
     this.mouth.open.visible = mouth === 'open';
     this.mouth.oh.visible = mouth === 'oh';
+    // Some pets (the chicken) change the face in their own way as well.
+    if (this.faceHook) this.faceHook(mouth);
   }
 
   update(dt) {

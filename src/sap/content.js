@@ -7,6 +7,8 @@ const CHARACTERS = [
   { id: 'cat', name: 'Cat', defaultName: 'Miso', tagline: 'Curious and playful', color: '#f6a04d' },
   { id: 'penguin', name: 'Penguin', defaultName: 'Pip', tagline: 'Cool and cheerful', color: '#4f9bd9' },
   { id: 'rabbit', name: 'Rabbit', defaultName: 'Bunbun', tagline: 'Bouncy and sweet', color: '#f08fb0' },
+  { id: 'chicken', name: 'Chicken', defaultName: 'Nugget', tagline: 'Cheerful and peckish', color: '#f2b632' },
+  { id: 'dog', name: 'Dog', defaultName: 'Biscuit', tagline: 'Loyal and bouncy', color: '#ef6f6c' },
 ];
 
 const MAX_ATTEMPTS = 1;
