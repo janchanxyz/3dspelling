@@ -115,6 +115,11 @@ export class Stage {
     this.clouds = [];
     this.hideSpots = [];
     this.quality = 0;
+    // The weather changes these: how much the island bobs, how fast the
+    // clouds drift, and the materials that are tinted (ground and foliage).
+    this.bob = 0.06;
+    this.cloudSpeed = 1;
+    this.mats = { grass: null, lip: null, soil: null, tuft: null, trees: [], bushes: [] };
 
     this.buildSky();
     this.buildLights();
@@ -150,10 +155,12 @@ export class Stage {
     tex.colorSpace = THREE.SRGBColorSpace;
     this.scene.background = tex;
     this.scene.fog = new THREE.Fog(0xd9efff, 30, 70);
+    this.sky = { canvas, ctx, tex }; // the weather redraws the gradient
   }
 
   buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xd6e8c4, 1.7));
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xd6e8c4, 1.7);
+    this.scene.add(this.hemi);
 
     const sun = new THREE.DirectionalLight(0xfff2dc, 2.4);
     sun.position.set(5, 10, 7);
@@ -173,28 +180,37 @@ export class Stage {
     const fill = new THREE.DirectionalLight(0xc4dcff, 0.7);
     fill.position.set(-7, 4, 4);
     this.scene.add(fill);
+    this.fill = fill;
 
     const rim = new THREE.DirectionalLight(0xffe1f0, 0.8);
     rim.position.set(-2, 5, -8);
     this.scene.add(rim);
+    this.rim = rim;
   }
 
   buildIsland() {
     const island = new THREE.Group();
     this.world.add(island);
 
-    const grass = mesh(new THREE.CylinderGeometry(3.75, 3.65, 0.4, 64), mat(0x9fe283));
+    const grassMat = mat(0x9fe283);
+    const grass = mesh(new THREE.CylinderGeometry(3.75, 3.65, 0.4, 64), grassMat);
     grass.position.y = -0.2;
     island.add(grass);
 
-    const lip = mesh(new THREE.TorusGeometry(3.7, 0.13, 10, 64), mat(0x8fd674));
+    const lipMat = mat(0x8fd674);
+    const lip = mesh(new THREE.TorusGeometry(3.7, 0.13, 10, 64), lipMat);
     lip.rotation.x = Math.PI / 2;
     lip.position.y = -0.13;
     island.add(lip);
 
-    const soil = mesh(new THREE.CylinderGeometry(3.6, 2.6, 1.0, 64), mat(0xcf9f6e));
+    const soilMat = mat(0xcf9f6e);
+    const soil = mesh(new THREE.CylinderGeometry(3.6, 2.6, 1.0, 64), soilMat);
     soil.position.y = -0.9;
     island.add(soil);
+
+    this.mats.grass = grassMat;
+    this.mats.lip = lipMat;
+    this.mats.soil = soilMat;
 
     const rock = mesh(new THREE.CylinderGeometry(2.6, 0.5, 1.5, 64), mat(0xb7885c));
     rock.position.y = -2.15;
@@ -262,9 +278,12 @@ export class Stage {
       spots.push([x, z, 0.3 * s]);
     };
 
+    // One material for every tuft, so they merge into a single mesh.
+    const tuftMat = mat(0x6fc65f);
+    this.mats.tuft = tuftMat;
     const tuft = (x, z) => {
       const g = new THREE.Group();
-      const bladeMat = mat(0x6fc65f);
+      const bladeMat = tuftMat;
       for (let i = 0; i < 3; i++) {
         const blade = mesh(new THREE.ConeGeometry(0.05, 0.22 + i * 0.04, 5), bladeMat, { cast: false });
         blade.position.set((i - 1) * 0.07, 0.11, (i % 2) * 0.04);
@@ -293,6 +312,7 @@ export class Stage {
         g.add(leaf);
       }
       place(g, x, z, s, 0.6);
+      this.mats.trees.push(leafMat);
       this.hideSpots.push({ kind: 'tree', x, z, s });
     };
 
@@ -309,6 +329,7 @@ export class Stage {
         g.add(leaf);
       }
       place(g, x, z, s, 0.5);
+      this.mats.bushes.push(leafMat);
       this.hideSpots.push({ kind: 'bush', x, z, s });
     };
 
@@ -367,21 +388,24 @@ export class Stage {
 
   buildClouds() {
     // Unlit, so the clouds stay pure white whatever the lighting does.
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const rand = seeded(7);
     const makeCloud = (x, y, z, s) => {
       const g = new THREE.Group();
       const puffs = 4 + Math.floor(rand() * 3);
       for (let i = 0; i < puffs; i++) {
         const r = 0.55 + rand() * 0.5;
-        const puff = new THREE.Mesh(lowSphere(r), cloudMat);
+        const puff = new THREE.Mesh(lowSphere(r), this.cloudMat);
         puff.position.set((i - (puffs - 1) / 2) * 0.75 + rand() * 0.2, rand() * 0.3, rand() * 0.5);
         g.add(puff);
       }
-      g.position.set(x, y, z);
-      g.scale.setScalar(s);
-      const [cloud] = new Batch().absorb(g).build(this.scene);
-      this.clouds.push({ group: cloud, speed: 0.12 + rand() * 0.22 });
+      // Each cloud has its own holder, so the weather can grow it in or out.
+      const holder = new THREE.Group();
+      holder.position.set(x, y, z);
+      holder.scale.setScalar(s);
+      new Batch().absorb(g).build(holder);
+      this.scene.add(holder);
+      this.clouds.push({ group: holder, speed: 0.12 + rand() * 0.22, scale: s });
     };
     makeCloud(-9, 5.2, -10, 1.3);
     makeCloud(3, 6.6, -14, 1.7);
@@ -389,6 +413,12 @@ export class Stage {
     makeCloud(-3, 8.2, -19, 2.0);
     makeCloud(-15, 7.0, -16, 1.6);
     makeCloud(16, 7.6, -18, 1.8);
+    makeCloud(-6, 4.0, -8, 1.2);
+    makeCloud(7.5, 3.6, -11, 1.5);
+    makeCloud(-12, 4.2, -12, 1.4);
+    makeCloud(0.5, 4.8, -9, 1.3);
+    // The order in which clouds appear as the sky clouds over.
+    this.clouds.forEach((cloud, i) => (cloud.rank = i / this.clouds.length));
   }
 
   /** 0 is best. Lower levels trade sharpness for speed. */
@@ -566,10 +596,10 @@ export class Stage {
     this.camera.position.set(0, this.view.targetY + this.view.dist * 0.12, this.view.dist);
     this.camera.lookAt(0, this.view.targetY, 0);
 
-    this.world.position.y = Math.sin(time * 0.8) * 0.06;
+    this.world.position.y = Math.sin(time * 0.8) * this.bob;
 
     for (const cloud of this.clouds) {
-      cloud.group.position.x += cloud.speed * dt;
+      cloud.group.position.x += cloud.speed * this.cloudSpeed * dt;
       if (cloud.group.position.x > 20) cloud.group.position.x = -20;
     }
 

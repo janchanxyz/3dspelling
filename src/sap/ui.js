@@ -44,6 +44,9 @@ export class UI {
       treats: $('#treats'),
       stars: $('#stars'),
       btnSound: $('#btnSound'),
+      btnWeather: $('#btnWeather'),
+      btnWeatherTitle: $('#btnWeatherTitle'),
+      weatherMenu: $('#weatherMenu'),
       btnFeed: $('#btnFeed'),
       btnPlay: $('#btnPlay'),
       btnRest: $('#btnRest'),
@@ -97,6 +100,7 @@ export class UI {
     document.body.classList.toggle('touch-keys', this.touchMode);
     this.buildKeys();
     this.applyLayout();
+    this.buildWeather(handlers.weatherList || []);
 
     this.bind();
   }
@@ -124,6 +128,22 @@ export class UI {
     el.btnPlay.addEventListener('click', () => h.onPlay());
     el.btnRest.addEventListener('click', () => h.onRest());
     el.btnSound.addEventListener('click', () => h.onToggleSound());
+    for (const button of [el.btnWeather, el.btnWeatherTitle]) {
+      button.addEventListener('click', () => this.toggleWeatherMenu(button));
+    }
+    el.weatherMenu.addEventListener('click', (e) => {
+      const option = e.target.closest('[data-weather]');
+      if (!option) return;
+      h.onWeather(option.dataset.weather);
+      this.toggleWeatherMenu(null, false);
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (el.weatherMenu.hidden || el.weatherMenu.contains(e.target) || e.target.closest('.weather-fab, #btnWeather')) return;
+      this.toggleWeatherMenu(null, false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.toggleWeatherMenu(null, false);
+    });
 
     el.btnAgain.addEventListener('click', () => h.onAgain());
     el.btnNewPet.addEventListener('click', () => h.onNewPet());
@@ -332,10 +352,13 @@ export class UI {
     el.btnContinue.hidden = !canContinue;
     if (canContinue) el.btnContinue.textContent = `Continue with ${save.petName} (round ${save.index + 1})`;
     el.title.hidden = false;
+    el.btnWeatherTitle.hidden = false;
   }
 
   hideTitle() {
     this.el.title.hidden = true;
+    this.el.btnWeatherTitle.hidden = true;
+    this.toggleWeatherMenu(null, false);
     this.clearEggWaiting();
   }
 
@@ -677,6 +700,55 @@ export class UI {
   setCounts(treats, stars) {
     this.el.treats.querySelector('b').textContent = String(treats);
     this.el.stars.querySelector('b').textContent = String(stars);
+  }
+
+  // ---- weather -----------------------------------------------------------
+
+  /** Fills the weather menu: every scene, plus "隨機" for automatic changes. */
+  buildWeather(list) {
+    const options = [{ id: 'auto', icon: '🔄', label: '隨機' }, ...list];
+    this.el.weatherMenu.replaceChildren(
+      ...options.map((o) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'weather-option';
+        button.dataset.weather = o.id;
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', 'false');
+        const icon = document.createElement('span');
+        icon.className = 'weather-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = o.icon;
+        const label = document.createElement('span');
+        label.textContent = o.label;
+        button.append(icon, label);
+        return button;
+      }),
+    );
+  }
+
+  /** Opens the menu under the button that was pressed, or closes it. */
+  toggleWeatherMenu(button, open = this.el.weatherMenu.hidden) {
+    const { el } = this;
+    el.weatherMenu.hidden = !open;
+    for (const b of [el.btnWeather, el.btnWeatherTitle]) b.setAttribute('aria-expanded', String(open && b === button));
+    if (!open) return;
+    const box = (button || el.btnWeather).getBoundingClientRect();
+    const width = el.weatherMenu.offsetWidth;
+    const left = Math.min(Math.max(box.right - width, 8), window.innerWidth - width - 8);
+    el.weatherMenu.style.left = `${left}px`;
+    el.weatherMenu.style.top = `${box.bottom + 8}px`;
+  }
+
+  /** Shows the current scene on the weather buttons and ticks it in the menu. */
+  setWeather(icon, label, choice) {
+    for (const b of [this.el.btnWeather, this.el.btnWeatherTitle]) {
+      b.textContent = icon;
+      b.setAttribute('aria-label', `天氣：${label}`);
+    }
+    for (const option of this.el.weatherMenu.querySelectorAll('[data-weather]')) {
+      option.setAttribute('aria-checked', String(option.dataset.weather === choice));
+    }
   }
 
   setSound(on) {

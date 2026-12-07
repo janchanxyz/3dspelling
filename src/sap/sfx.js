@@ -4,6 +4,8 @@ class Sfx {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.noiseBuffer = null;
+    this.loops = {};
   }
 
   /** Must be called from a user gesture (browsers block audio before that). */
@@ -36,19 +38,24 @@ class Sfx {
   }
 
 
+  /** Two seconds of white noise, shared by every noise sound. */
+  buffer() {
+    if (!this.noiseBuffer) {
+      const length = Math.floor(this.ctx.sampleRate * 2);
+      this.noiseBuffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    return this.noiseBuffer;
+  }
+
   /** A short burst of filtered noise (leaves, a landing). */
   noise({ duration = 0.12, freq = 3000, q = 0.8, volume = 0.08, delay = 0 } = {}) {
     if (!this.enabled || !this.ctx) return;
     const ctx = this.ctx;
-    if (!this.noiseBuffer) {
-      const length = Math.floor(ctx.sampleRate * 0.5);
-      this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = this.noiseBuffer.getChannelData(0);
-      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
-    }
     const t0 = ctx.currentTime + delay;
     const source = ctx.createBufferSource();
-    source.buffer = this.noiseBuffer;
+    source.buffer = this.buffer();
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.value = freq;
@@ -131,6 +138,43 @@ class Sfx {
     this.tone(320, { duration: 0.16, type: 'sine', volume: 0.12, slideTo: 640 });
   }
 
+
+
+  // ---- weather ----
+
+  /**
+   * A steady background sound such as rain or wind. Call it every frame with
+   * the level (0 to 1); it fades in and out and stops when the sound is off.
+   */
+  ambience(name, level, freq, volume) {
+    if (!this.ctx) return;
+    let loop = this.loops[name];
+    if (!loop) {
+      if (!this.enabled || level < 0.02) return;
+      const ctx = this.ctx;
+      const source = ctx.createBufferSource();
+      source.buffer = this.buffer();
+      source.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 0.7;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(filter).connect(gain).connect(ctx.destination);
+      source.start();
+      loop = this.loops[name] = { source, filter, gain };
+    }
+    const now = this.ctx.currentTime;
+    const target = this.enabled && level > 0.02 ? Math.min(level, 1) * volume : 0;
+    loop.gain.gain.setTargetAtTime(target, now, 0.4);
+    loop.filter.frequency.setTargetAtTime(freq, now, 0.4);
+  }
+
+  thunder() {
+    this.noise({ duration: 0.2, freq: 1800, q: 0.5, volume: 0.2 });
+    this.noise({ duration: 1.6, freq: 110, q: 0.6, volume: 0.32, delay: 0.12 });
+    this.tone(70, { duration: 1.2, type: 'sine', volume: 0.12, delay: 0.12, slideTo: 40 });
+  }
 
   // ---- hidden animals ----
 

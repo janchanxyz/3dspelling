@@ -19,12 +19,31 @@ const roundsReady = world3dReady
     return null;
   });
 
+
+// Weather menu chrome (zh-HK). Scene visuals live in weather.js / world3d.
+const WEATHER_MENU = [
+  { id: 'sunny', icon: '☀️', label: '晴天' },
+  { id: 'cloudy', icon: '☁️', label: '多雲' },
+  { id: 'rain', icon: '🌧️', label: '下雨' },
+  { id: 'thunder', icon: '⛈️', label: '雷暴' },
+  { id: 'rainbow', icon: '🌈', label: '彩虹' },
+  { id: 'blossom', icon: '🌸', label: '櫻花' },
+  { id: 'autumn', icon: '🍂', label: '秋天' },
+  { id: 'snow', icon: '❄️', label: '下雪' },
+  { id: 'sunset', icon: '🌇', label: '日落' },
+  { id: 'sunrise', icon: '🌅', label: '日出' },
+  { id: 'windy', icon: '🌬️', label: '大風' },
+  { id: 'butterflies', icon: '🦋', label: '蝴蝶' },
+];
+
 let Stage;
 let Particles;
 let Pet;
 let PETS;
 let Egg;
 let Critters;
+let Weather;
+let WEATHER_LIST = WEATHER_MENU;
 
 const SAVE_KEY = '3dspelling-spell-a-pet.v1';
 const EGG_SPACING = 1.5;
@@ -82,6 +101,9 @@ class Game {
     this.stage = null;
     this.particles = null;
     this.critters = null;
+    this.weather = null;
+    this.weatherChoice = 'auto'; // 'auto' or the id of a scene
+    this.weatherTouched = false;
     this.ready = false;
     this.ui = new UI({
       onChooseEgg: (id) => this.chooseEgg(id),
@@ -98,6 +120,8 @@ class Game {
       onPlay: () => this.play(),
       onRest: () => this.rest(),
       onToggleSound: () => this.toggleSound(),
+      onWeather: (id) => this.setWeather(id),
+      weatherList: WEATHER_MENU,
       onHearReview: (item) => {
         const id = String(item.word || '')
           .toLowerCase()
@@ -209,6 +233,8 @@ class Game {
         PETS = world.PETS;
         Egg = world.Egg;
         Critters = world.Critters;
+        Weather = world.Weather;
+        WEATHER_LIST = world.WEATHER_LIST || WEATHER_MENU;
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
         await new Promise((resolve) => setTimeout(resolve, 0));
         const stage = await Stage.create(this.canvas);
@@ -259,6 +285,16 @@ class Game {
 
       this.particles = new Particles(this.stage.scene);
       this.critters = new Critters(this.stage, this.particles);
+      this.weather = new Weather(this.stage, this.particles);
+      this.weather.onChange = () => this.showWeather();
+      this.ui.buildWeather(WEATHER_LIST);
+      // ?weather=rain (or any scene id, or "auto") forces a scene for a look.
+      const forced = new URLSearchParams(window.location.search).get('weather');
+      const known = (id) => id === 'auto' || WEATHER_LIST.some((w) => w.id === id);
+      const saved = this.save && known(this.save.weather) ? this.save.weather : 'auto';
+      if (known(forced)) this.setWeather(forced, false);
+      else if (this.weatherTouched) this.setWeather(this.weatherChoice, false);
+      else this.setWeather(saved, false);
       this.stage.onContextLost = () => {
         speech.stop();
         this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
@@ -353,6 +389,7 @@ class Game {
     for (const egg of Object.values(this.eggs)) egg.update(dt);
     if (this.pet) this.pet.update(dt);
     if (this.critters) this.critters.update(dt);
+    if (this.weather) this.weather.update(dt, this.time);
     this.particles.update(dt);
     this.stage.frame(dt, this.time);
 
@@ -1020,6 +1057,36 @@ class Game {
 
   // ---- settings and saving -----------------------------------------------
 
+
+  /** 'auto' lets the weather change by itself; anything else is a scene that stays. */
+  setWeather(id, save = true) {
+    this.weatherChoice = id;
+    if (save) this.weatherTouched = true;
+    if (!this.weather) {
+      const scene =
+        id === 'auto'
+          ? { icon: '🔄', label: '隨機' }
+          : WEATHER_MENU.find((w) => w.id === id) || WEATHER_MENU[0];
+      this.ui.setWeather(scene.icon, scene.label, id);
+      return;
+    }
+    if (id === 'auto') {
+      this.weather.auto = true;
+      this.weather.timer = 45 + Math.random() * 30;
+    } else {
+      this.weather.auto = false;
+      this.weather.set(id);
+    }
+    this.showWeather();
+    if (save) this.saveProgress();
+  }
+
+  showWeather() {
+    if (!this.weather) return;
+    const scene = WEATHER_LIST.find((w) => w.id === this.weather.name) || WEATHER_LIST[0];
+    this.ui.setWeather(scene.icon, scene.label, this.weatherChoice);
+  }
+
   setSound(on) {
     this.sound = on;
     speech.setEnabled(on);
@@ -1044,6 +1111,7 @@ class Game {
       stats: this.stats,
       treats: this.treats,
       sound: this.sound,
+      weather: this.weatherChoice,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));

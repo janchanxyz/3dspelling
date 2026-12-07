@@ -204,6 +204,10 @@
     })();
   </script>
 
+  <!-- Weather picker: opens from the weather buttons on the title screen and in the status bar -->
+  <button id="btnWeatherTitle" class="icon-btn weather-fab" type="button" aria-label="天氣" aria-haspopup="true" aria-expanded="false" hidden>☀️</button>
+  <div id="weatherMenu" class="weather-menu" hidden role="menu" aria-label="天氣"></div>
+
   <section id="naming" class="screen screen--naming" hidden>
     <form id="nameForm" class="card name-card" autocomplete="off">
       <h2 id="nameTitle">It's a bear!</h2>
@@ -221,6 +225,7 @@
       </div>
       <div class="pill" id="treats" title="Treats"><span aria-hidden="true">🍪</span> <b>0</b></div>
       <div class="pill" id="stars" title="Stars"><span aria-hidden="true">⭐</span> <b>0</b></div>
+      <button id="btnWeather" class="icon-btn" type="button" aria-label="天氣" aria-haspopup="true" aria-expanded="false">☀️</button>
       <button id="btnSound" class="icon-btn" type="button" aria-label="Sound" aria-pressed="true">🔊</button>
     </div>
     <div class="meters">

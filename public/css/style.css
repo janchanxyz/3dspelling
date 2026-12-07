@@ -399,6 +399,80 @@ button {
   border-color: var(--accent);
 }
 
+
+/* ---- weather picker --------------------------------------------------- */
+
+.weather-fab {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  box-shadow: var(--shadow);
+}
+
+.weather-menu {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: min(330px, calc(100vw - 16px));
+  padding: 10px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: var(--shadow);
+}
+
+.weather-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 2px;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: #f1f4ff;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+
+.weather-option:hover {
+  background: #e6ebfb;
+}
+
+.weather-option[aria-checked='true'] {
+  border-color: var(--accent);
+  background: #fff;
+}
+
+.weather-icon {
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+/* Short screens (a phone held sideways): five columns, so the menu still fits. */
+@media (max-height: 480px) {
+  .weather-menu {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: min(540px, calc(100vw - 16px));
+    padding: 8px;
+  }
+
+  .weather-option {
+    padding: 5px 2px;
+    font-size: 11px;
+  }
+
+  .weather-icon {
+    font-size: 18px;
+  }
+}
+
 /* ---- pet status (HUD) ------------------------------------------------- */
 
 .hud {
@@ -940,10 +1014,10 @@ body.compact .hud {
   right: 8px;
   width: auto;
   display: grid;
-  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-columns: auto 1fr auto auto auto auto;
   grid-template-areas:
-    'icon name care sound'
-    'meters meters treats stars';
+    'icon name care weather sound'
+    'meters meters treats stars .';
   align-items: center;
   gap: 4px 6px;
   padding: 6px 10px;
@@ -985,6 +1059,13 @@ body.compact .care .btn-small {
 
 body.compact #btnSound {
   grid-area: sound;
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+
+body.compact #btnWeather {
+  grid-area: weather;
   width: 32px;
   height: 32px;
   font-size: 15px;

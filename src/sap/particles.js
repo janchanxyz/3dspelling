@@ -152,6 +152,58 @@ function leaf(ctx) {
   ctx.stroke();
 }
 
+
+function leafShape(fill, stroke) {
+  return (ctx) => {
+    ctx.translate(SIZE / 2, SIZE / 2);
+    ctx.rotate(-0.6);
+    ctx.beginPath();
+    ctx.moveTo(-46, 0);
+    ctx.quadraticCurveTo(-8, -36, 46, 0);
+    ctx.quadraticCurveTo(-8, 36, -46, 0);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-44, 0);
+    ctx.lineTo(40, 0);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  };
+}
+
+function petal(ctx) {
+  ctx.translate(SIZE / 2, SIZE / 2);
+  ctx.rotate(0.5);
+  ctx.beginPath();
+  ctx.moveTo(0, 44);
+  ctx.bezierCurveTo(40, 10, 30, -44, 0, -44);
+  ctx.bezierCurveTo(-30, -44, -40, 10, 0, 44);
+  ctx.closePath();
+  ctx.fillStyle = '#ffc2dc';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#ff9ec6';
+  ctx.stroke();
+}
+
+function streak(ctx) {
+  const g = ctx.createLinearGradient(0, 0, SIZE, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.7)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(4, 64);
+  ctx.quadraticCurveTo(64, 50, 124, 64);
+  ctx.quadraticCurveTo(64, 72, 4, 64);
+  ctx.fill();
+}
+
 function dust(ctx) {
   const g = ctx.createRadialGradient(SIZE / 2, SIZE / 2, 4, SIZE / 2, SIZE / 2, 54);
   g.addColorStop(0, 'rgba(255,255,255,0.95)');
@@ -173,6 +225,11 @@ function makeTextures() {
     crumb: canvasTexture(crumb),
     dust: canvasTexture(dust),
     leaf: canvasTexture(leaf),
+    leafOrange: canvasTexture(leafShape('#f2a03d', '#c97a22')),
+    leafRed: canvasTexture(leafShape('#e2622b', '#b4471a')),
+    leafYellow: canvasTexture(leafShape('#f2cf4a', '#c9a52a')),
+    petal: canvasTexture(petal),
+    streak: canvasTexture(streak),
   };
   CONFETTI.forEach((color, i) => {
     tex[`confetti${i}`] = canvasTexture((ctx) => {
@@ -186,7 +243,7 @@ function makeTextures() {
 }
 
 const POOL_SIZE = 160;
-const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, note: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4, leaf: 2.2 };
+const GRAVITY = { tear: 5.5, crumb: 6, confetti: 2.2, zzz: -0.5, note: -0.5, heart: -0.6, star: -0.4, sparkle: -0.2, dust: 0.4, leaf: 2.2, leafOrange: 2.2, leafRed: 2.2, leafYellow: 2.2, petal: 1.1 };
 
 export class Particles {
   constructor(parent) {
@@ -210,14 +267,14 @@ export class Particles {
    * spread: random horizontal offset, speed: initial upward speed,
    * life: seconds, size: sprite size in world units.
    */
-  emit(kind, origin, { count = 1, spread = 0.3, speed = 1.5, sideways = 1, life = 1, size = 0.4, jitter = 0.5 } = {}) {
+  emit(kind, origin, { count = 1, spread = 0.3, speed = 1.5, sideways = 1, life = 1, size = 0.4, jitter = 0.5, drift = null } = {}) {
     for (let n = 0; n < count; n++) {
       const p = this.pool[this.cursor];
       this.cursor = (this.cursor + 1) % this.pool.length;
 
       const name = kind === 'confetti' ? `confetti${Math.floor(Math.random() * CONFETTI.length)}` : kind;
       p.sprite.material.map = this.textures[name];
-      p.sprite.material.rotation = kind === 'zzz' ? 0 : (Math.random() - 0.5) * 0.8;
+      p.sprite.material.rotation = kind === 'zzz' || kind === 'streak' ? 0 : (Math.random() - 0.5) * 0.8;
       p.sprite.material.opacity = 1;
       p.sprite.material.needsUpdate = true;
       p.sprite.visible = true;
@@ -231,11 +288,16 @@ export class Particles {
         speed * (1 - jitter * Math.random()),
         (Math.random() - 0.5) * sideways,
       );
+      if (drift) {
+        p.vel.x += drift[0];
+        p.vel.y += drift[1];
+        p.vel.z += drift[2];
+      }
       p.gravity = GRAVITY[kind] ?? 0;
       p.life = life * (0.75 + Math.random() * 0.5);
       p.age = 0;
       p.size = size * (0.75 + Math.random() * 0.5);
-      p.spin = kind === 'confetti' || kind === 'leaf' ? (Math.random() - 0.5) * 9 : kind === 'zzz' ? 0 : (Math.random() - 0.5) * 2;
+      p.spin = kind === 'zzz' || kind === 'streak' ? 0 : kind === 'confetti' || kind.startsWith('leaf') ? (Math.random() - 0.5) * 9 : (Math.random() - 0.5) * 2;
       p.kind = kind;
       p.alive = true;
     }
