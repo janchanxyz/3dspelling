@@ -4,16 +4,26 @@
 import { buildRounds, getCharacters, roundView, checkRound } from './content.js';
 
 let cacheDate = '';
+let cacheLevel = '';
 /** @type {Array<object>} */
 let fullRounds = [];
 
-async function ensureRounds() {
+async function ensureRounds(level) {
   const { hkDateString } = await import('../daily.js');
+  const { normalizeLevel, getLevel } = await import('../words.js');
   const d = hkDateString();
-  if (cacheDate !== d || !fullRounds.length) {
-    fullRounds = await buildRounds(d);
+  const lv = normalizeLevel(level || getLevel());
+  if (cacheDate !== d || cacheLevel !== lv || !fullRounds.length) {
+    fullRounds = await buildRounds(d, lv);
     cacheDate = d;
+    cacheLevel = lv;
   }
+}
+
+export function clearRoundsCache() {
+  cacheDate = '';
+  cacheLevel = '';
+  fullRounds = [];
 }
 
 export class ApiError extends Error {
@@ -26,8 +36,8 @@ export class ApiError extends Error {
 
 export const api = {
   characters: async () => getCharacters(),
-  rounds: async () => {
-    await ensureRounds();
+  rounds: async (level) => {
+    await ensureRounds(level);
     return fullRounds.map(roundView);
   },
   check: async (id, answer, attempt) => {
@@ -38,7 +48,9 @@ export const api = {
   },
   metaForRoundIndex(index) {
     const r = fullRounds[index];
-    return r ? { word: r._word, wordId: r._wordId, imageUrl: r._imageUrl || '' } : { word: '', wordId: '', imageUrl: '' };
+    return r
+      ? { word: r._word, wordId: r._wordId, imageUrl: r._imageUrl || '', level: r._level || cacheLevel }
+      : { word: '', wordId: '', imageUrl: '', level: cacheLevel };
   },
   /** Image URLs for the current day's rounds (for the share card). */
   sharePhotos() {

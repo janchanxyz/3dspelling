@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7cc4ff">
-  <meta name="description" content="3D 拼字寵物 — 孵化虛擬寵物，每日 10 個小五英文生字（3dspelling）">
+  <meta name="description" content="3D 拼字寵物 — 孵化虛擬寵物，揀小一至小六英文生字每日練習（3dspelling）">
   <title>3D 拼字寵物 · 3dspelling</title>
   <link rel="icon" type="image/png" href="/favicon-32.png" />
   <link rel="stylesheet" href="/css/style.css">
@@ -27,9 +27,20 @@
   <section id="title" class="screen screen--title" hidden>
     <header class="title-head">
       <h1 class="logo">3D<span> </span>Spell<span>-a-</span>Pet</h1>
-      <p class="tagline">Hatch a pet, then spell today&apos;s 10 Primary 5 words to keep it happy!</p>
+      <p class="tagline">Hatch a pet, pick Primary 1–6, then spell today&apos;s 10 words to keep it happy!</p>
     </header>
     <div class="title-foot">
+      <div class="level-picker" id="levelPicker" role="group" aria-label="揀英文程度">
+        <p class="level-label">英文程度</p>
+        <div class="level-choices">
+          <button type="button" class="level-btn" data-level="p1" aria-pressed="false">P1<span>小一</span></button>
+          <button type="button" class="level-btn" data-level="p2" aria-pressed="false">P2<span>小二</span></button>
+          <button type="button" class="level-btn" data-level="p3" aria-pressed="false">P3<span>小三</span></button>
+          <button type="button" class="level-btn" data-level="p4" aria-pressed="false">P4<span>小四</span></button>
+          <button type="button" class="level-btn" data-level="p5" aria-pressed="true">P5<span>小五</span></button>
+          <button type="button" class="level-btn" data-level="p6" aria-pressed="false">P6<span>小六</span></button>
+        </div>
+      </div>
       <p class="pick">揀一隻蛋孵化</p>
       <div id="eggChoices" class="egg-choices" role="group" aria-label="揀寵物">
         <button type="button" class="egg-btn" data-id="bear" style="--pet:#b9824f" aria-label="孵化小熊">

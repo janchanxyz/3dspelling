@@ -59,11 +59,14 @@ function normalizeAnswer(s) {
 }
 
 /** @returns {Promise<Array<object>>} full round records including _word, _wordId */
-export async function buildRounds(dateStr) {
-  // Words JSON is large — load it only when rounds are needed, not in the entry chunk.
+export async function buildRounds(dateStr, level) {
+  // Words JSON is large — load only the chosen Primary level when rounds are needed.
   const { hkDateString, pickDailyWords, buildPuzzle, DAILY_ROUNDS } = await import('../daily.js');
+  const { loadLevel, normalizeLevel, getLevel } = await import('../words.js');
   const day = dateStr || hkDateString();
-  const words = pickDailyWords(day);
+  const lv = normalizeLevel(level || getLevel());
+  await loadLevel(lv);
+  const words = pickDailyWords(day, lv);
   return words.slice(0, DAILY_ROUNDS).map((entry, roundIndex) => {
     const puzzle = buildPuzzle(entry, day, roundIndex);
     return {
@@ -75,6 +78,7 @@ export async function buildRounds(dateStr) {
       hint: String(puzzle.zh || ''),
       _word: puzzle.word,
       _wordId: puzzle.id || puzzle.word,
+      _level: lv,
       _imageUrl: midSizeImageUrl(entry),
       _thumbUrl: String(entry.thumbUrl || entry.imageUrl || ''),
     };

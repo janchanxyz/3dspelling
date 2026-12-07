@@ -8,12 +8,17 @@ const PREFERRED_VOICES = [
   'Daniel',
 ];
 
-export function staticAudioUrl(kind, wordId) {
+export function staticAudioUrl(kind, wordId, level) {
   const id = String(wordId || '')
     .toLowerCase()
     .replace(/[^a-z]/g, '');
   if (!id || (kind !== 'w' && kind !== 'e')) return '';
-  return `/audio/${kind}/${id}.mp3`;
+  const lv = String(level || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const folder = /^p[1-6]$/.test(lv) ? lv : 'p5';
+  return `/audio/${folder}/${kind}/${id}.mp3`;
 }
 
 class Speech {

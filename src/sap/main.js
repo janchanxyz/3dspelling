@@ -1,7 +1,7 @@
 // Spell-a-Pet: game flow. Ties the 3D stage, the pets, speech and the DOM UI
 // together and keeps track of progress.
 
-import { api, ApiError } from './api.js';
+import { api, ApiError, clearRoundsCache } from './api.js';
 import { speech, staticAudioUrl } from './speech.js';
 import { sfx } from './sfx.js';
 import { UI, showStartError } from './ui.js';
@@ -10,14 +10,8 @@ import { UI, showStartError } from './ui.js';
 // module evaluates. The built index.html also modulepreloads it so a cold
 // visit begins the download during HTML parse, not after a user tap.
 const world3dReady = import('./world3d.js');
-// Word list is large (~680KB). Start it only after the 3D module finishes so a
-// cold visit spends bandwidth on eggs/Three.js first, then streams words.
-const roundsReady = world3dReady
-  .then(() => api.rounds())
-  .catch((err) => {
-    console.warn('Could not preload today\'s words:', err);
-    return null;
-  });
+// Word lists are large and level-scoped. Game.preloadRounds() loads the chosen
+// Primary level after the title picker is ready (3D still boots first).
 
 
 // Weather menu chrome (zh-HK). Scene visuals live in weather.js / world3d.
@@ -46,6 +40,7 @@ let Weather;
 let WEATHER_LIST = WEATHER_MENU;
 
 const SAVE_KEY = '3dspelling-spell-a-pet.v1';
+const LEVEL_PREF_KEY = '3dspelling-preferred-level';
 const EGG_SPACING = 1.5;
 const STATS = ['fullness', 'happiness', 'energy'];
 // Points lost per second while playing.
@@ -79,6 +74,25 @@ function loadSave() {
     /* ignore unreadable saves */
   }
   return null;
+}
+
+
+function readPreferredLevel() {
+  try {
+    const raw = localStorage.getItem(LEVEL_PREF_KEY);
+    if (raw && /^p[1-6]$/.test(raw)) return raw;
+  } catch {
+    /* ignore */
+  }
+  return 'p5';
+}
+
+function writePreferredLevel(level) {
+  try {
+    if (/^p[1-6]$/.test(level)) localStorage.setItem(LEVEL_PREF_KEY, level);
+  } catch {
+    /* ignore */
+  }
 }
 
 /** Turns a start-up failure into a short title and a sentence of advice. */
@@ -116,6 +130,7 @@ class Game {
     this.ui = new UI({
       onChooseEgg: (id) => this.chooseEgg(id),
       onContinue: () => this.continueGame(),
+      onLevel: (level) => this.setLevel(level),
       onNamed: (name) => this.named(name),
       onHearWord: () => this.hearWord(),
       onHearSentence: () => this.hearSentence(),
@@ -136,10 +151,11 @@ class Game {
         const id = String(item.word || '')
           .toLowerCase()
           .replace(/[^a-z]/g, '');
+        const lv = item.level || this.level;
         speech.say([
-          { text: item.word, rate: 0.72, audioUrl: staticAudioUrl('w', id) },
+          { text: item.word, rate: 0.72, audioUrl: staticAudioUrl('w', id, lv) },
           { pause: 250 },
-          { text: item.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', id) },
+          { text: item.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', id, lv) },
         ]);
       },
       onAgain: () => this.again(),
@@ -183,6 +199,8 @@ class Game {
     this.sharePattern = [];
 
     this.save = loadSave();
+    this.level = (this.save && /^p[1-6]$/.test(this.save.level) && this.save.level) || readPreferredLevel();
+    writePreferredLevel(this.level);
     this.lastFrame = performance.now();
     this.time = 0;
     this.frameAvg = 1 / 60;
@@ -257,6 +275,7 @@ class Game {
       this.characters = characters.map((c) => ({ ...c, icon: PET_ICONS[c.id] || '🥚' }));
       this.setSound(this.save ? this.save.sound !== false : true);
       this.showTitle();
+      this.preloadRounds(this.level);
       this.ui.hideLoading();
       this.ready = true;
 
@@ -350,10 +369,7 @@ class Game {
       this.eggsReady = true;
       this._resolveStage();
 
-      // Words keep streaming in the background — never block hatch on them.
-      roundsReady.then((rounds) => {
-        if (rounds && rounds.length) this.rounds = rounds;
-      });
+      // Words stream in the background for the selected level — never block hatch.
 
       const eggId = window.__pendingEgg || pendingEgg || this._queuedEgg;
       const cont = window.__pendingContinue || pendingContinue;
@@ -500,7 +516,7 @@ class Game {
   showTitle() {
     this.state = 'title';
     this.layoutEggs();
-    this.ui.showTitle(this.characters, this.save);
+    this.ui.showTitle(this.characters, this.save, this.level);
     this.refreshLayout();
   }
 
@@ -556,10 +572,45 @@ class Game {
     this.refreshLayout();
   }
 
+  async preloadRounds(level) {
+    const lv = level || this.level || 'p5';
+    this._roundsPromise = api
+      .rounds(lv)
+      .then((rounds) => {
+        if ((this.level || lv) === lv) this.rounds = rounds;
+        return rounds;
+      })
+      .catch((err) => {
+        console.warn("Could not preload today's words:", err);
+        return null;
+      });
+    return this._roundsPromise;
+  }
+
+  setLevel(level) {
+    const lv = String(level || '').toLowerCase();
+    if (!/^p[1-6]$/.test(lv) || lv === this.level) return;
+    this.level = lv;
+    writePreferredLevel(lv);
+    this.rounds = null;
+    this._roundsPromise = null;
+    clearRoundsCache();
+    this.preloadRounds(lv);
+    this.ui.setLevel(lv);
+    const info = { p1: '小一', p2: '小二', p3: '小三', p4: '小四', p5: '小五', p6: '小六' };
+    this.ui.say(`已選 ${lv.toUpperCase()}（${info[lv]}）`, 1800);
+  }
+
   async ensureRounds() {
     if (this.rounds && this.rounds.length) return;
-    const rounds = await roundsReady;
-    this.rounds = rounds && rounds.length ? rounds : await api.rounds();
+    if (this._roundsPromise) {
+      const rounds = await this._roundsPromise;
+      if (rounds && rounds.length) {
+        this.rounds = rounds;
+        return;
+      }
+    }
+    this.rounds = await api.rounds(this.level);
   }
 
   named(name) {
@@ -599,6 +650,13 @@ class Game {
     const save = this.save;
     if (this.state !== 'title' || !save) return;
     if ((!this.stage || !this.eggsReady) && !(await this.waitForStage())) return;
+    if (/^p[1-6]$/.test(save.level)) {
+      this.level = save.level;
+      writePreferredLevel(this.level);
+      clearRoundsCache();
+      this.rounds = null;
+      this._roundsPromise = null;
+    }
     await this.ensureRounds();
     sfx.unlock();
     sfx.click();
@@ -657,9 +715,9 @@ class Game {
     const meta = this.roundMeta();
     const word = wordOf(round);
     speech.say([
-      { text: word, rate: 0.72, audioUrl: staticAudioUrl('w', meta.wordId) },
+      { text: word, rate: 0.72, audioUrl: staticAudioUrl('w', meta.wordId, meta.level || this.level) },
       { pause: 300 },
-      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId) },
+      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId, meta.level || this.level) },
     ]);
   }
 
@@ -667,7 +725,7 @@ class Game {
     if (this.state !== 'playing') return;
     const round = this.rounds[this.roundIndex];
     const meta = this.roundMeta();
-    speech.say([{ text: wordOf(round), rate: 0.7, audioUrl: staticAudioUrl('w', meta.wordId) }]);
+    speech.say([{ text: wordOf(round), rate: 0.7, audioUrl: staticAudioUrl('w', meta.wordId, meta.level || this.level) }]);
   }
 
   hearSentence() {
@@ -675,7 +733,7 @@ class Game {
     const round = this.rounds[this.roundIndex];
     const meta = this.roundMeta();
     speech.say([
-      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId) },
+      { text: round.sentence, rate: 0.86, audioUrl: staticAudioUrl('e', meta.wordId, meta.level || this.level) },
     ]);
   }
 
@@ -724,7 +782,7 @@ class Game {
 
     // One submit per round: correct or incorrect, then Next (no second try).
     if (res.correct) {
-      this.completeRound({ word, sentence: round.sentence, stars: 3, attempts: 1, missed: false });
+      this.completeRound({ word, sentence: round.sentence, stars: 3, attempts: 1, missed: false, level: this.level });
       this.phase = 'correct';
       this.ui.showAnswer(word);
       this.ui.setPhase(last ? 'last' : 'correct');
@@ -744,7 +802,7 @@ class Game {
       speech.say([{ text: 'Spot on!', rate: 0.95 }, { pause: 150 }, { text: word, rate: 0.72 }]);
       if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
     } else {
-      this.completeRound({ word, sentence: round.sentence, stars: 0, attempts: 1, missed: true });
+      this.completeRound({ word, sentence: round.sentence, stars: 0, attempts: 1, missed: true, level: this.level });
       this.phase = 'revealed';
       this.ui.showAnswer(word, { missed: true });
       this.ui.setPhase(last ? 'last' : 'correct');
@@ -1239,6 +1297,7 @@ class Game {
       v: 1,
       character: this.character.id,
       petName: this.petName,
+      level: this.level || 'p5',
       index: this.results.length,
       total: this.rounds.length,
       results: this.results,

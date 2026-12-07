@@ -400,6 +400,66 @@ button {
 }
 
 
+
+/* ---- level picker (P1–P6) -------------------------------------------- */
+.level-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.65rem;
+}
+.level-label {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: rgba(40, 28, 18, 0.78);
+}
+.level-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+}
+.level-btn {
+  appearance: none;
+  border: 2px solid rgba(90, 60, 30, 0.22);
+  background: rgba(255, 250, 240, 0.92);
+  color: #3a2a18;
+  border-radius: 999px;
+  padding: 0.38rem 0.72rem;
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.92rem;
+  line-height: 1.1;
+  cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.08rem;
+  min-width: 3.1rem;
+  box-shadow: 0 2px 0 rgba(90, 60, 30, 0.12);
+}
+.level-btn span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.75;
+}
+.level-btn[aria-pressed="true"] {
+  background: #ffe08a;
+  border-color: #d4a017;
+  box-shadow: 0 0 0 3px rgba(212, 160, 23, 0.28);
+}
+.level-btn:focus-visible {
+  outline: 3px solid #4f9bd9;
+  outline-offset: 2px;
+}
+body.compact .level-btn {
+  min-width: 2.7rem;
+  padding: 0.32rem 0.55rem;
+  font-size: 0.85rem;
+}
+
 /* ---- weather picker --------------------------------------------------- */
 
 .weather-fab {

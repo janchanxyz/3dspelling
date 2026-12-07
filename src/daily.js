@@ -1,7 +1,7 @@
 /**
- * Daily spelling — same word pick as p5english (shared HK date seed).
+ * Daily spelling — level-scoped word pick (HK date seed + P1…P6).
  */
-import { WORDS, imageablePool } from './words.js';
+import { getWords, imageablePool, getLevel, normalizeLevel } from './words.js';
 
 export const DAILY_ROUNDS = 10;
 export const DAILY_TZ = 'Asia/Hong_Kong';
@@ -59,17 +59,20 @@ function seededShuffle(arr, rng) {
   return a;
 }
 
-/** Same daily word list as p5english for a given HK date. */
-export function dailySeed(dateStr) {
+/** Daily seed includes the English level so P1…P6 stay separate. */
+export function dailySeed(dateStr, level) {
   const d = isValidDateStr(dateStr) ? dateStr : hkDateString();
-  return `p5english-daily-${d}`;
+  const lv = normalizeLevel(level || getLevel());
+  return `3dspelling-${lv}-daily-${d}`;
 }
 
-export function pickDailyWords(dateStr) {
+export function pickDailyWords(dateStr, level) {
   const d = isValidDateStr(dateStr) ? dateStr : hkDateString();
-  const rng = seededRng(dailySeed(d));
+  const lv = normalizeLevel(level || getLevel());
+  const rng = seededRng(dailySeed(d, lv));
   const preferred = imageablePool();
-  const pool = preferred.length >= DAILY_ROUNDS ? preferred : WORDS;
+  const words = getWords();
+  const pool = preferred.length >= DAILY_ROUNDS ? preferred : words;
   const shuffled = seededShuffle(pool, rng);
   return shuffled.slice(0, Math.min(DAILY_ROUNDS, shuffled.length));
 }
@@ -78,7 +81,7 @@ export function pickBlankIndices(word, dateStr, roundIndex) {
   const w = String(word || '').toLowerCase();
   const n = w.length;
   if (n < 2) return [];
-  const rng = seededRng(`${dailySeed(dateStr)}-blanks-${roundIndex}-${w}`);
+  const rng = seededRng(`${dailySeed(dateStr)}-blanks-${roundIndex}-${w}`); // level baked into dailySeed via getLevel()
   let blankCount = MIN_BLANKS + Math.floor(rng() * (MAX_BLANKS - MIN_BLANKS + 1));
   blankCount = Math.max(MIN_BLANKS, Math.min(MAX_BLANKS, blankCount, n - 1, n));
   if (n <= 4) blankCount = Math.min(blankCount, Math.max(2, n - 1));
@@ -272,4 +275,3 @@ export function formatShareText(payload, siteUrl) {
   return out;
 }
 
-void WORDS;

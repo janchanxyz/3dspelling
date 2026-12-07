@@ -33,6 +33,7 @@ export class UI {
       title: $('#title'),
       titleHead: $('.title-head'),
       titleFoot: $('.title-foot'),
+      levelPicker: $('#levelPicker'),
       eggChoices: $('#eggChoices'),
       btnContinue: $('#btnContinue'),
       naming: $('#naming'),
@@ -116,6 +117,13 @@ export class UI {
       if (btn) h.onChooseEgg(btn.dataset.id);
     });
     el.btnContinue.addEventListener('click', () => h.onContinue());
+    if (el.levelPicker) {
+      el.levelPicker.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-level]');
+        if (!btn || !h.onLevel) return;
+        h.onLevel(btn.dataset.level);
+      });
+    }
     el.nameForm.addEventListener('submit', (e) => {
       e.preventDefault();
       h.onNamed(el.nameInput.value);
@@ -353,8 +361,9 @@ export class UI {
     showStartError(title, detail);
   }
 
-  showTitle(characters, save) {
+  showTitle(characters, save, level = 'p5') {
     const { el } = this;
+    this.setLevel(level);
     // Keep static egg buttons from index.html when the ids already match, so
     // refreshing the title after the bundle loads does not flicker the pick list.
     const existing = [...el.eggChoices.querySelectorAll('[data-id]')].map((b) => b.dataset.id).join(',');
@@ -377,9 +386,24 @@ export class UI {
     }
     const canContinue = save && save.index > 0 && save.index < save.total;
     el.btnContinue.hidden = !canContinue;
-    if (canContinue) el.btnContinue.textContent = `Continue with ${save.petName} (round ${save.index + 1})`;
+    if (canContinue) {
+      const lv = /^p[1-6]$/.test(save.level) ? String(save.level).toUpperCase() : '';
+      const levelBit = lv ? ` · ${lv}` : '';
+      el.btnContinue.textContent = `Continue with ${save.petName} (round ${save.index + 1}${levelBit})`;
+    }
     el.title.hidden = false;
     el.btnWeatherTitle.hidden = false;
+  }
+
+  setLevel(level) {
+    const lv = String(level || 'p5').toLowerCase();
+    const root = this.el.levelPicker;
+    if (!root) return;
+    for (const btn of root.querySelectorAll('[data-level]')) {
+      const on = btn.dataset.level === lv;
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.classList.toggle('level-btn--on', on);
+    }
   }
 
   hideTitle() {
