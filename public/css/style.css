@@ -410,6 +410,12 @@ button {
   box-shadow: var(--shadow);
 }
 
+.icon-btn.locked,
+.weather-fab.locked {
+  opacity: 0.55;
+  filter: grayscale(0.35);
+}
+
 .weather-menu {
   position: fixed;
   z-index: 20;

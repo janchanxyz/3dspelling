@@ -129,7 +129,13 @@ export class UI {
     el.btnRest.addEventListener('click', () => h.onRest());
     el.btnSound.addEventListener('click', () => h.onToggleSound());
     for (const button of [el.btnWeather, el.btnWeatherTitle]) {
-      button.addEventListener('click', () => this.toggleWeatherMenu(button));
+      button.addEventListener('click', () => {
+        if (h.onWeatherOpen && !h.onWeatherOpen()) {
+          if (h.onWeatherLocked) h.onWeatherLocked();
+          return;
+        }
+        this.toggleWeatherMenu(button);
+      });
     }
     el.weatherMenu.addEventListener('click', (e) => {
       const option = e.target.closest('[data-weather]');
@@ -700,13 +706,15 @@ export class UI {
   setCounts(treats, stars) {
     this.el.treats.querySelector('b').textContent = String(treats);
     this.el.stars.querySelector('b').textContent = String(stars);
+    this.el.treats.title = '蘋果／皮球（答對 3 題賺 1 個）';
+    this.el.treats.setAttribute('aria-label', `蘋果或皮球 ${treats} 個`);
   }
 
   // ---- weather -----------------------------------------------------------
 
   /** Fills the weather menu: every scene, plus "隨機" for automatic changes. */
   buildWeather(list) {
-    const options = [{ id: 'auto', icon: '🔄', label: '隨機' }, ...list];
+    const options = [{ id: 'auto', icon: '🔄', label: '驚喜一下' }, ...list];
     this.el.weatherMenu.replaceChildren(
       ...options.map((o) => {
         const button = document.createElement('button');
@@ -743,12 +751,35 @@ export class UI {
   /** Shows the current scene on the weather buttons and ticks it in the menu. */
   setWeather(icon, label, choice) {
     for (const b of [this.el.btnWeather, this.el.btnWeatherTitle]) {
-      b.textContent = icon;
+      // Keep a lock marker if the button is locked; icon still shows the scene.
+      const locked = b.classList.contains('locked');
+      b.textContent = locked ? `🔒${icon}` : icon;
+      b.dataset.weatherIcon = icon;
       b.setAttribute('aria-label', `天氣：${label}`);
     }
     for (const option of this.el.weatherMenu.querySelectorAll('[data-weather]')) {
       option.setAttribute('aria-checked', String(option.dataset.weather === choice));
     }
+  }
+
+  /**
+   * Locks the weather picker until the player earns an unlock.
+   * progress/need show how many correct answers remain (e.g. 7/10).
+   */
+  setWeatherLock(locked, progress, need, unlocks = 0) {
+    for (const b of [this.el.btnWeather, this.el.btnWeatherTitle]) {
+      b.classList.toggle('locked', locked);
+      const icon = b.dataset.weatherIcon || b.textContent.replace(/^🔒/, '') || '☀️';
+      b.dataset.weatherIcon = icon;
+      b.textContent = locked ? `🔒${icon}` : icon;
+      if (locked) {
+        b.setAttribute('aria-label', `天氣已鎖：進度 ${progress}/${need}`);
+        b.title = `天氣進度 ${progress}/${need}，再答對就可以換天氣`;
+      } else {
+        b.title = unlocks > 1 ? `可以換天氣（剩 ${unlocks} 次）` : '可以換天氣';
+      }
+    }
+    if (locked) this.toggleWeatherMenu(null, false);
   }
 
   setSound(on) {

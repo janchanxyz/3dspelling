@@ -50,6 +50,10 @@ const EGG_SPACING = 1.5;
 const STATS = ['fullness', 'happiness', 'energy'];
 // Points lost per second while playing.
 const DECAY = { fullness: 1 / 15, happiness: 1 / 25, energy: 1 / 20 };
+const WEATHER_EVERY = 10; // correct answers per weather unlock
+const CARE_EVERY = 3; // correct answers per apple/ball item
+const WRONG_DRAIN = 14; // points lost on a wrong answer
+const WRONG_ORDER = ['happiness', 'energy', 'fullness'];
 const LOW = 30;
 const JOYFUL = 70;
 const MOODS = ['joyful', 'content', 'hungry', 'bored', 'sleepy'];
@@ -102,8 +106,12 @@ class Game {
     this.particles = null;
     this.critters = null;
     this.weather = null;
-    this.weatherChoice = 'auto'; // 'auto' or the id of a scene
+    this.weatherChoice = 'sunny'; // locked scene id (no free auto-cycle)
     this.weatherTouched = false;
+    this.weatherUnlocks = 0; // spent one unlock to change weather once
+    this.weatherProgress = 0; // 0..WEATHER_EVERY-1 toward the next unlock
+    this.careProgress = 0; // 0..CARE_EVERY-1 toward the next apple/ball
+    this.lastWrongStat = null; // last meter drained by a wrong answer
     this.ready = false;
     this.ui = new UI({
       onChooseEgg: (id) => this.chooseEgg(id),
@@ -121,6 +129,8 @@ class Game {
       onRest: () => this.rest(),
       onToggleSound: () => this.toggleSound(),
       onWeather: (id) => this.setWeather(id),
+      onWeatherOpen: () => this.canOpenWeather(),
+      onWeatherLocked: () => this.onWeatherLocked(),
       weatherList: WEATHER_MENU,
       onHearReview: (item) => {
         const id = String(item.word || '')
@@ -286,15 +296,39 @@ class Game {
       this.particles = new Particles(this.stage.scene);
       this.critters = new Critters(this.stage, this.particles);
       this.weather = new Weather(this.stage, this.particles);
+      this.weather.auto = false; // no free auto-cycle; changes cost an unlock
       this.weather.onChange = () => this.showWeather();
       this.ui.buildWeather(WEATHER_LIST);
-      // ?weather=rain (or any scene id, or "auto") forces a scene for a look.
+      // Title FAB needs unlock counts before Continue / hatch.
+      if (this.save) {
+        this.weatherUnlocks = Number.isFinite(this.save.weatherUnlocks) ? Math.max(0, this.save.weatherUnlocks) : 0;
+        this.weatherProgress = Number.isFinite(this.save.weatherProgress)
+          ? Math.max(0, Math.min(WEATHER_EVERY - 1, this.save.weatherProgress))
+          : 0;
+        this.careProgress = Number.isFinite(this.save.careProgress)
+          ? Math.max(0, Math.min(CARE_EVERY - 1, this.save.careProgress))
+          : 0;
+        this.lastWrongStat = WRONG_ORDER.includes(this.save.lastWrongStat) ? this.save.lastWrongStat : null;
+      }
+      // ?weather=rain (or any scene id) forces a scene for a look/debug.
       const forced = new URLSearchParams(window.location.search).get('weather');
-      const known = (id) => id === 'auto' || WEATHER_LIST.some((w) => w.id === id);
-      const saved = this.save && known(this.save.weather) ? this.save.weather : 'auto';
-      if (known(forced)) this.setWeather(forced, false);
-      else if (this.weatherTouched) this.setWeather(this.weatherChoice, false);
-      else this.setWeather(saved, false);
+      const knownScene = (id) => WEATHER_LIST.some((w) => w.id === id);
+      const savedRaw = this.save && this.save.weather;
+      const saved = knownScene(savedRaw) ? savedRaw : 'sunny';
+      if (forced === 'auto') {
+        // Debug only: re-enable the old free auto-cycle.
+        this.weather.auto = true;
+        this.weather.timer = 45 + Math.random() * 30;
+        this.weatherChoice = this.weather.name || 'sunny';
+        this.showWeather();
+      } else if (knownScene(forced)) {
+        this.applyWeather(forced, 0);
+      } else if (this.weatherTouched && knownScene(this.weatherChoice)) {
+        this.applyWeather(this.weatherChoice, 0);
+      } else {
+        this.applyWeather(saved, 0);
+      }
+      this.refreshWeatherLock();
       this.stage.onContextLost = () => {
         speech.stop();
         this.ui.showError('The 3D view stopped working.', 'This can happen when a device runs low on memory. Reload to carry on from where you were.');
@@ -541,6 +575,10 @@ class Game {
     this.results = [];
     this.stars = 0;
     this.treats = 0;
+    this.careProgress = 0;
+    this.weatherUnlocks = 0;
+    this.weatherProgress = 0;
+    this.lastWrongStat = null;
     this.stats = { fullness: 80, happiness: 80, energy: 80 };
     this.warned = {};
     this.state = 'playing';
@@ -548,6 +586,7 @@ class Game {
     this.ui.showGame({ name: this.petName, icon: this.character.icon, color: this.character.color });
     this.framePet();
     this.refreshHud();
+    this.refreshWeatherLock();
     this.refreshLayout();
     this.pet.setMood(this.moodFor());
     this.pet.greet();
@@ -567,6 +606,10 @@ class Game {
     this.results = save.results.slice(0, this.rounds.length);
     this.stars = this.results.reduce((sum, r) => sum + (r ? r.stars : 0), 0);
     this.treats = Number.isFinite(save.treats) ? save.treats : 0;
+    this.careProgress = Number.isFinite(save.careProgress) ? Math.max(0, Math.min(CARE_EVERY - 1, save.careProgress)) : 0;
+    this.weatherUnlocks = Number.isFinite(save.weatherUnlocks) ? Math.max(0, save.weatherUnlocks) : 0;
+    this.weatherProgress = Number.isFinite(save.weatherProgress) ? Math.max(0, Math.min(WEATHER_EVERY - 1, save.weatherProgress)) : 0;
+    this.lastWrongStat = WRONG_ORDER.includes(save.lastWrongStat) ? save.lastWrongStat : null;
     this.stats = { ...this.stats, ...(save.stats || {}) };
 
     this.ui.hideTitle();
@@ -579,6 +622,7 @@ class Game {
     this.ui.showGame({ name: this.petName, icon: this.character.icon, color: this.character.color });
     this.framePet();
     this.refreshHud();
+    this.refreshWeatherLock();
     this.refreshLayout();
     this.startRound(this.results.length);
   }
@@ -685,14 +729,17 @@ class Game {
       this.ui.setPhase(last ? 'last' : 'correct');
       this.ui.setFeedback(`Spot on! The word is "${word}".`, 'good');
       sfx.correct();
-      this.treats++;
       this.stats.happiness = clampStat(this.stats.happiness + 10);
       this.stats.fullness = clampStat(this.stats.fullness + 6);
       this.boost = 25;
 
+      const rewards = this.awardCorrectRewards();
       const streak = this.streak();
       this.pet.happy(streak >= 3);
-      this.ui.say(pick(['Yay! 🎉', 'Great job! 🌟', 'You did it! 🎈', 'So clever! 🧠']), 2200);
+      let line = pick(['Yay! 🎉', 'Great job! 🌟', 'You did it! 🎈', 'So clever! 🧠']);
+      if (rewards.weather) line = '答對 10 題！可以換天氣啦！🌈';
+      else if (rewards.care) line = '賺到蘋果或皮球啦！🍎⚽';
+      this.ui.say(line, rewards.weather || rewards.care ? 3200 : 2200);
       speech.say([{ text: 'Spot on!', rate: 0.95 }, { pause: 150 }, { text: word, rate: 0.72 }]);
       if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
     } else {
@@ -702,14 +749,20 @@ class Game {
       this.ui.setPhase(last ? 'last' : 'correct');
       this.ui.setFeedback(`Not quite. The word is "${word}".`, 'bad');
       sfx.wrong();
-      this.stats.happiness = clampStat(this.stats.happiness - 4);
+      const hit = this.drainWrongMeter();
       this.pet.sad();
-      this.ui.say(pick(["I'll try harder next time! 💪", 'So close! 🌈', 'Onto the next word! 🌟']), 2600);
+      const missLines = {
+        fullness: '答錯啦…肚子餓了一點 🍎',
+        happiness: '答錯啦…有啲悶 💛',
+        energy: '答錯啦…有啲攰 ⚡',
+      };
+      this.ui.say(missLines[hit] || pick(["I'll try harder next time! 💪", 'So close! 🌈', 'Onto the next word! 🌟']), 2800);
       speech.say([{ text: 'The word is', rate: 0.9 }, { pause: 120 }, { text: word, rate: 0.7 }]);
       if (window.matchMedia('(pointer: fine)').matches) this.ui.el.btnNext.focus();
     }
 
     this.refreshHud();
+    this.refreshWeatherLock();
     this.saveProgress();
   }
 
@@ -910,11 +963,11 @@ class Game {
     if (!this.canAct()) return;
     sfx.click();
     if (this.treats < 1) {
-      this.ui.say('No treats yet. Spell a word correctly to earn one! 🍪', 3000);
+      this.ui.say(`護理進度 ${this.careProgress}/${CARE_EVERY}，再答對就可以換蘋果或皮球！🍎⚽`, 3200);
       return;
     }
     if (this.stats.fullness > 92) {
-      this.ui.say("I'm full, thank you! 😋", 2200);
+      this.ui.say('我飽啦，唔使啦！😋', 2200);
       return;
     }
     this.treats--;
@@ -922,22 +975,27 @@ class Game {
     this.stats.happiness = clampStat(this.stats.happiness + 5);
     this.refreshHud();
     this.saveProgress();
-    this.ui.say('Yum! 🍎', 2000);
+    this.ui.say('好味！🍎', 2000);
     await this.pet.eat();
   }
 
   async play() {
     if (!this.canAct()) return;
     sfx.click();
-    if (this.stats.energy < 20) {
-      this.ui.say('Too sleepy to play. Let me rest first 💤', 2800);
+    if (this.treats < 1) {
+      this.ui.say(`護理進度 ${this.careProgress}/${CARE_EVERY}，再答對就可以換蘋果或皮球！🍎⚽`, 3200);
       return;
     }
+    if (this.stats.energy < 20) {
+      this.ui.say('太攰啦，想休息先 💤', 2800);
+      return;
+    }
+    this.treats--;
     this.stats.energy = clampStat(this.stats.energy - 18);
     this.stats.happiness = clampStat(this.stats.happiness + 25);
     this.refreshHud();
     this.saveProgress();
-    this.ui.say('Woohoo! ⚽', 2000);
+    this.ui.say('好玩！⚽', 2000);
     await this.pet.play();
   }
 
@@ -1058,33 +1116,108 @@ class Game {
   // ---- settings and saving -----------------------------------------------
 
 
-  /** 'auto' lets the weather change by itself; anything else is a scene that stays. */
-  setWeather(id, save = true) {
-    this.weatherChoice = id;
-    if (save) this.weatherTouched = true;
+  /** Correct-answer rewards: weather unlock every 10, apple/ball every 3. */
+  awardCorrectRewards() {
+    const out = { weather: false, care: false };
+    this.careProgress += 1;
+    if (this.careProgress >= CARE_EVERY) {
+      this.careProgress = 0;
+      this.treats += 1;
+      out.care = true;
+    }
+    this.weatherProgress += 1;
+    if (this.weatherProgress >= WEATHER_EVERY) {
+      this.weatherProgress = 0;
+      this.weatherUnlocks += 1;
+      out.weather = true;
+    }
+    return out;
+  }
+
+  /** Drain a different HUD meter than the previous wrong answer. */
+  drainWrongMeter() {
+    const prev = this.lastWrongStat;
+    let idx = WRONG_ORDER.indexOf(prev);
+    idx = idx < 0 ? 0 : (idx + 1) % WRONG_ORDER.length;
+    const key = WRONG_ORDER[idx];
+    this.stats[key] = clampStat(this.stats[key] - WRONG_DRAIN);
+    this.lastWrongStat = key;
+    return key;
+  }
+
+  /** True when the weather menu may open (has an unlock). */
+  canOpenWeather() {
+    return this.weatherUnlocks > 0;
+  }
+
+  /** Locked weather tap: explain progress toward the next unlock. */
+  onWeatherLocked() {
+    sfx.click();
+    this.ui.say(`天氣進度 ${this.weatherProgress}/${WEATHER_EVERY}，再答對就可以換天氣啦！🌤️`, 3200);
+  }
+
+  /**
+   * Apply a scene without spending an unlock (load / ?weather= preview).
+   * `auto` is treated as sunny — free cycling is off in normal play.
+   */
+  applyWeather(id, seconds = 4) {
+    const known = (name) => WEATHER_LIST.some((w) => w.id === name);
+    let sceneId = id === 'auto' || !known(id) ? 'sunny' : id;
+    this.weatherChoice = sceneId;
     if (!this.weather) {
-      const scene =
-        id === 'auto'
-          ? { icon: '🔄', label: '隨機' }
-          : WEATHER_MENU.find((w) => w.id === id) || WEATHER_MENU[0];
-      this.ui.setWeather(scene.icon, scene.label, id);
+      const scene = WEATHER_MENU.find((w) => w.id === sceneId) || WEATHER_MENU[0];
+      this.ui.setWeather(scene.icon, scene.label, sceneId);
+      this.refreshWeatherLock();
       return;
     }
-    if (id === 'auto') {
-      this.weather.auto = true;
-      this.weather.timer = 45 + Math.random() * 30;
-    } else {
-      this.weather.auto = false;
-      this.weather.set(id);
-    }
+    this.weather.auto = false;
+    if (this.weather.name !== sceneId) this.weather.set(sceneId, seconds);
+    else if (seconds <= 0) this.weather.set(sceneId, 0);
     this.showWeather();
-    if (save) this.saveProgress();
+    this.refreshWeatherLock();
+  }
+
+  /**
+   * Player spent an unlock to pick a scene (or 隨機 for one random scene).
+   * Does not re-enable free auto-cycling.
+   */
+  setWeather(id, save = true) {
+    if (save) {
+      if (this.weatherUnlocks < 1) {
+        this.onWeatherLocked();
+        return;
+      }
+      const current = this.weather ? this.weather.name : this.weatherChoice;
+      if (id !== 'auto' && id === current) {
+        this.ui.say('而家已經係呢個天氣啦！', 2000);
+        this.toggleWeatherMenuSafe();
+        return;
+      }
+      this.weatherUnlocks -= 1;
+      this.weatherTouched = true;
+    }
+    let sceneId = id;
+    if (id === 'auto') {
+      const names = WEATHER_LIST.map((w) => w.id).filter((n) => n !== (this.weather && this.weather.name));
+      sceneId = names[Math.floor(Math.random() * names.length)] || 'sunny';
+    }
+    this.applyWeather(sceneId, save ? 4 : 0);
+    if (save) {
+      this.toggleWeatherMenuSafe();
+      this.ui.say('天氣轉咗啦！✨', 2200);
+      this.saveProgress();
+    }
   }
 
   showWeather() {
-    if (!this.weather) return;
-    const scene = WEATHER_LIST.find((w) => w.id === this.weather.name) || WEATHER_LIST[0];
+    const id = this.weather ? this.weather.name : this.weatherChoice;
+    const scene = WEATHER_LIST.find((w) => w.id === id) || WEATHER_LIST[0];
     this.ui.setWeather(scene.icon, scene.label, this.weatherChoice);
+    this.refreshWeatherLock();
+  }
+
+  refreshWeatherLock() {
+    this.ui.setWeatherLock(!this.canOpenWeather(), this.weatherProgress, WEATHER_EVERY, this.weatherUnlocks);
   }
 
   setSound(on) {
@@ -1110,6 +1243,10 @@ class Game {
       results: this.results,
       stats: this.stats,
       treats: this.treats,
+      careProgress: this.careProgress,
+      weatherUnlocks: this.weatherUnlocks,
+      weatherProgress: this.weatherProgress,
+      lastWrongStat: this.lastWrongStat,
       sound: this.sound,
       weather: this.weatherChoice,
     };
