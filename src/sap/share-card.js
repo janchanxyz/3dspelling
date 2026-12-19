@@ -2,7 +2,7 @@
  * Cute portrait share card PNG for daily spelling (1080×1440).
  * Images via same-origin /api/img proxy → blob → createImageBitmap.
  */
-import { DAILY_ROUNDS, emojiGrid, SHARE_SITE } from '../daily.js';
+import { DAILY_ROUNDS, emojiGrid, SHARE_SITE, shareLevelLabel } from '../daily.js';
 import { proxiedImageUrl } from '../words.js';
 
 export const CARD_W = 1080;
@@ -94,6 +94,7 @@ function drawCover(ctx, img, x, y, size) {
  * @param {number[]} opts.pattern
  * @param {number} opts.score
  * @param {Array<{ imageUrl?: string }|null>} [opts.photos]
+ * @param {string} [opts.level] level played (p1…p6)
  */
 export async function renderShareCard(opts) {
   const dateStr = opts.dateStr;
@@ -145,7 +146,11 @@ export async function renderShareCard(opts) {
 
   ctx.font = '600 32px system-ui, -apple-system, "PingFang HK", "Noto Sans TC", sans-serif';
   ctx.fillStyle = '#5b6b8c';
-  ctx.fillText(`Today · ${dateStr}`, CARD_W / 2, 196);
+  // Level (P1–P6 · 小一–小六) of the run that produced this result, on the date line.
+  const levelLabel = shareLevelLabel(opts.level);
+  const dateLine = levelLabel ? `Today · ${dateStr}  ·  Level ${levelLabel}` : `Today · ${dateStr}`;
+  ctx.fillStyle = '#5b6b8c';
+  ctx.fillText(dateLine, CARD_W / 2, 196);
 
   ctx.font = '800 120px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = '#2d3a5c';
@@ -247,7 +252,8 @@ export async function renderShareCard(opts) {
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png', 1);
   });
-  const fileName = `3dspelling-${dateStr}.png`;
+  const lvTag = /^p[1-6]$/.test(String(opts.level || '')) ? `-${opts.level}` : '';
+  const fileName = `3dspelling${lvTag}-${dateStr}.png`;
   const file = new File([blob], fileName, { type: 'image/png' });
   return { canvas, blob, file, dataUrl };
 }
@@ -256,7 +262,8 @@ export function formatShareCaption(payload) {
   const correct = (payload.p || []).filter(Boolean).length;
   const total = (payload.p || []).length || DAILY_ROUNDS;
   const sc = Number(payload.sc) || 0;
-  return `✏️ 3D Spell-a-Pet ${payload.d}\n${correct}/${total} · ${sc} correct\n${emojiGrid(payload.p)}`;
+  const level = shareLevelLabel(payload.lv);
+  return `✏️ 3D Spell-a-Pet ${payload.d}${level ? `\nLevel: ${level}` : ''}\n${correct}/${total} · ${sc} correct\n${emojiGrid(payload.p)}`;
 }
 
 export function canShareFiles() {

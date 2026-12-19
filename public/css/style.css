@@ -1494,6 +1494,18 @@ body.compact.landscape .tile {
   color: #f59e0b;
 }
 
+.end-level {
+  align-self: center;
+  margin: 0;
+  padding: 4px 16px;
+  border: 2px solid #d4a017;
+  border-radius: 999px;
+  background: #ffe08a;
+  color: #3a2a18;
+  font-size: 18px;
+  font-weight: 800;
+}
+
 .end-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

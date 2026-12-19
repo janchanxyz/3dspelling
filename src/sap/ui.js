@@ -901,7 +901,23 @@ export class UI {
 
   // ---- results -----------------------------------------------------------
 
-  showEnd({ title, stars, max, review, correctCount, total, pattern, photos }) {
+  /** Shows which level (P1–P6 · 小一–小六) this result was played at. */
+  setEndLevel(level) {
+    const { el } = this;
+    let badge = el.end.querySelector('#endLevel');
+    if (!badge) {
+      badge = document.createElement('p');
+      badge.id = 'endLevel';
+      badge.className = 'end-level';
+      el.endCorrect.insertAdjacentElement('afterend', badge);
+    }
+    const lv = String(level || '').trim().toLowerCase();
+    const zh = { p1: '小一', p2: '小二', p3: '小三', p4: '小四', p5: '小五', p6: '小六' }[lv];
+    badge.hidden = !zh;
+    badge.textContent = zh ? `Level ${lv.toUpperCase()} · ${zh}` : '';
+  }
+
+  showEnd({ title, stars, max, review, correctCount, total, pattern, photos, level }) {
     const { el } = this;
     el.endTitle.textContent = title;
     const correct = Number(correctCount) || 0;
@@ -909,6 +925,7 @@ export class UI {
     el.endScore.textContent = `You earned ${stars} of ${max} stars.`;
     el.endCorrect.hidden = false;
     el.endCorrect.textContent = `${correct}/${rounds} correct`;
+    this.setEndLevel(level);
     const ratio = stars / max;
     el.endStars.textContent = ratio >= 0.8 ? '⭐⭐⭐' : ratio >= 0.5 ? '⭐⭐' : '⭐';
 

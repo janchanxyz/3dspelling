@@ -1,7 +1,7 @@
 /**
  * Daily spelling — level-scoped word pick (HK date seed + P1…P6).
  */
-import { getWords, imageablePool, getLevel, normalizeLevel } from './words.js';
+import { getWords, imageablePool, getLevel, normalizeLevel, levelInfo } from './words.js';
 
 export const DAILY_ROUNDS = 10;
 export const DAILY_TZ = 'Asia/Hong_Kong';
@@ -222,12 +222,24 @@ export function saveDailyDone(dateStr, payload) {
 }
 
 
-export function buildSharePayload(dateStr, results, score) {
-  return {
+/** 'p3' -> 'P3 · 小三'; '' for anything that is not a P1–P6 level. */
+export function shareLevelLabel(level) {
+  const raw = String(level || '').trim().toLowerCase();
+  if (!/^p?[1-6]$/.test(raw)) return '';
+  const info = levelInfo(raw);
+  return `${info.label} · ${info.zh}`;
+}
+
+/** @param {string} [level] level actually played in this run (p1…p6) */
+export function buildSharePayload(dateStr, results, score, level) {
+  const payload = {
     d: dateStr,
     p: results.map((x) => (x ? 1 : 0)),
     sc: score,
   };
+  const lv = String(level || '').trim().toLowerCase();
+  if (/^p[1-6]$/.test(lv)) payload.lv = lv;
+  return payload;
 }
 
 export function encodeSharePayload(payload) {
@@ -270,7 +282,8 @@ export function formatShareText(payload, siteUrl) {
   const correct = (payload.p || []).filter(Boolean).length;
   const total = (payload.p || []).length || DAILY_ROUNDS;
   const sc = Number(payload.sc) || 0;
-  let out = `✏️ 3D Spell-a-Pet ${payload.d}\n${correct}/${total} · ${sc} correct\n${emojiGrid(payload.p)}`;
+  const level = shareLevelLabel(payload.lv);
+  let out = `✏️ 3D Spell-a-Pet ${payload.d}${level ? `\nLevel: ${level}` : ''}\n${correct}/${total} · ${sc} correct\n${emojiGrid(payload.p)}`;
   if (siteUrl) out += `\n${siteUrl}`;
   return out;
 }

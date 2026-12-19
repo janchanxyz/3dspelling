@@ -855,7 +855,11 @@ class Game {
     const { proxiedImageUrl } = await import('../words.js');
     const dateStr = daily.hkDateString();
     this.sharePattern = pattern;
-    this.sharePayload = daily.buildSharePayload(dateStr, pattern, correctCount);
+    // Level of the rounds actually played (falls back to the session level).
+    const playedMeta = api.metaForRoundIndex(0);
+    const playedLevel = (playedMeta && playedMeta.level) || this.level || 'p5';
+    this.shareLevel = /^p[1-6]$/.test(playedLevel) ? playedLevel : this.level || 'p5';
+    this.sharePayload = daily.buildSharePayload(dateStr, pattern, correctCount, this.shareLevel);
     this.shareCard = null;
     const photos = (api.sharePhotos() || []).map((p) => {
       const raw = p.thumbUrl || p.imageUrl || '';
@@ -872,6 +876,7 @@ class Game {
       total,
       pattern,
       photos,
+      level: this.shareLevel,
     });
     this.refreshLayout();
     sfx.fanfare();
@@ -900,6 +905,7 @@ class Game {
       pattern: this.sharePattern,
       score: this.sharePayload.sc,
       photos,
+      level: this.sharePayload.lv || this.shareLevel,
     });
     return this.shareCard;
   }
